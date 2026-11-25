@@ -5,12 +5,20 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Typeface;
 import android.text.InputType;
-import android.text.TextUtils;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityManager;
 import android.util.SparseArray;
-import android.util.TypedValue;
+import android.content.res.ColorStateList;
+import android.graphics.Outline;
+import android.graphics.drawable.RippleDrawable;
+import android.view.ViewOutlineProvider;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -41,12 +49,44 @@ public final class Viewer {
     private final String name;
     private final SparseArray<Float> ratios = new SparseArray<>();
     private FrameLayout frame;
-    private LinearLayout layout, header, toolbar;
+    private FrameLayout chrome;
+    private LinearLayout rail, overview;
+    private View exitFull, overviewButton;
+    private Glass backGroup, shareGroup, toolGroup;
+    private int displayedPage = -1, transition;
+    private int samplePage, sampleTop, sampleOverscroll;
+    private boolean hidden, dragging, touching, settlePending;
+    private boolean full, disposed;
+    private final Runnable settle = this::checkSettled;
+
+    // Native flings and edge springs can stop without a final IDLE callback.
+    private void scheduleSettle() {
+        if (!hidden || full || disposed || dragging || touching || pages == null) return;
+        if (settlePending && samplePage == current() && sampleTop == firstTop()
+                && sampleOverscroll == pages.getScrollY()) return;
+        frame.removeCallbacks(settle);
+        settlePending = true;
+        samplePage = current();
+        sampleTop = firstTop();
+        sampleOverscroll = pages.getScrollY();
+        frame.postDelayed(settle,120);
+    }
+
+    private int firstTop() {
+        View first = pages.getChildAt(0);
+        return first == null ? 0 : first.getTop();
+    }
+
+    private void checkSettled() {
+        settlePending = false;
+        if (disposed || full || touching || dragging || overview != null) return;
+        if (current() == samplePage && firstTop() == sampleTop && pages.getScrollY() == sampleOverscroll)
+            showChrome(true);
+        else scheduleSettle();
+    }
     private TextView counter;
-    private Icon leaveFull;
     private PageList pages;
     private int total, systemFlags;
-    private boolean full, disposed;
     private float zoom = 1, pan;
     private AlertDialog dialog;
 
@@ -59,7 +99,8 @@ public final class Viewer {
     public static boolean handleBack(Activity activity) {
         Viewer viewer = instances.get(activity);
         if (viewer == null) return false;
-        if (viewer.full) viewer.fullscreen(false);
+        if (viewer.overview != null) viewer.closeOverview();
+        else if (viewer.full) viewer.manualFull(false);
         else viewer.exit();
         return true;
     }
@@ -68,7 +109,9 @@ public final class Viewer {
         if (viewer == null || viewer.disposed) return;
         viewer.disposed = true;
         if (viewer.dialog != null) viewer.dialog.dismiss();
-        if (viewer.full) viewer.fullscreen(false);
+        viewer.frame.removeCallbacks(viewer.settle);
+        viewer.host.getWindow().getDecorView().setSystemUiVisibility(viewer.systemFlags);
+        viewer.host.viewerEdgeToEdge(false);
         viewer.previews.close();
     }
     private Viewer(MainActivity host, File file, String name, Runnable back) {
@@ -85,9 +128,11 @@ public final class Viewer {
         return text;
     }
     private void ripple(View target) {
-        TypedValue value = new TypedValue();
-        if (host.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, value, true))
-            target.setBackgroundResource(value.resourceId);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        target.setBackground(new RippleDrawable(ColorStateList.valueOf((host.ink() & 0xffffff) | 0x24000000),
+                null, mask));
     }
     private Icon action(LinearLayout row, String symbol, String description, Runnable run) {
         Icon icon = new Icon(symbol, description, run);
@@ -95,75 +140,178 @@ public final class Viewer {
         return icon;
     }
 
+    private FrameLayout.LayoutParams floating(int gravity) {
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-2,-2,gravity);
+        p.setMargins(dp(14),dp(14),dp(14),dp(14));
+        return p;
+    }
+
     private void open() {
+        systemFlags = host.getWindow().getDecorView().getSystemUiVisibility();
+        host.viewerEdgeToEdge(true);
         frame = new FrameLayout(host);
-        frame.setBackgroundColor(host.paper());
-        layout = new LinearLayout(host);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        frame.addView(layout, -1, -1);
-        header = new LinearLayout(host);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(4), 0, dp(4), 0);
-        layout.addView(header, -1, dp(56));
-        action(header, "back", "Back", this::exit);
-        TextView title = label(name, 18, host.ink());
-        title.setSingleLine(); title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setPadding(dp(4),0,dp(8),0);
-        header.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
-        action(header, "share", "Share PDF", () -> host.sharePdf(file, name));
-        action(header, "expand", "Full screen", () -> fullscreen(true));
-
+        frame.setBackgroundColor(host.surface());
         FrameLayout content = new FrameLayout(host);
-        content.setBackgroundColor(host.surface());
-        layout.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        frame.addView(content,-1,-1);
         ProgressBar spinner = new ProgressBar(host);
-        content.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
-        toolbar = new LinearLayout(host);
-        toolbar.setGravity(Gravity.CENTER);
-        layout.addView(toolbar, -1, dp(56));
-        action(toolbar, "grid", "Browse page thumbnails", this::thumbnails);
-        action(toolbar, "previous", "Previous page", () -> go(current() - 1));
-        counter = label("Opening…", 15, host.ink());
-        counter.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        counter.setGravity(Gravity.CENTER);
-        counter.setContentDescription("Go to page"); ripple(counter);
-        counter.setOnClickListener(v -> jump());
-        toolbar.addView(counter, new LinearLayout.LayoutParams(0, dp(48), 1));
-        action(toolbar, "next", "Next page", () -> go(current() + 1));
-        action(toolbar, "zoom", "Change zoom", () -> {
-            if (pages != null) resize(zoom > 1.01f ? 1 : 2, pages.getWidth()/2f, pages.getHeight()/2f, true);
-        });
-        leaveFull = new Icon("collapse", "Exit full screen", () -> fullscreen(false));
-        leaveFull.setBackgroundColor(host.paper());
-        FrameLayout.LayoutParams overlay = new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.RIGHT|Gravity.TOP);
-        overlay.setMargins(dp(8),dp(8),dp(8),dp(8));
-        frame.addView(leaveFull, overlay);
-        leaveFull.setVisibility(View.GONE);
-        host.screen(frame);
+        content.addView(spinner,new FrameLayout.LayoutParams(dp(36),dp(36),Gravity.CENTER));
+        chrome = new FrameLayout(host);
+        chrome.setClipToPadding(false);
+        frame.addView(chrome,-1,-1);
+        backGroup = new Glass();
+        action(backGroup,"back","Back",this::exit);
+        chrome.addView(backGroup,floating(Gravity.TOP | Gravity.LEFT));
+        shareGroup = new Glass();
+        action(shareGroup,"share","Share PDF",() -> host.sharePdf(file,name));
+        overviewButton = action(shareGroup,"overview","Browse page thumbnails",this::thumbnails);
+        chrome.addView(shareGroup,floating(Gravity.TOP | Gravity.RIGHT));
 
-        previews.count(file, (count, error) -> {
+        toolGroup = new Glass(4);
+        action(toolGroup,"previous","Previous page",() -> go(current()-1));
+        action(toolGroup,"next","Next page",() -> go(current()+1));
+        action(toolGroup,"zoom","Change zoom",() -> resize(zoom > 1.01f ? 1 : 2,
+                pages.getWidth()/2f,pages.getHeight()/2f,true));
+        action(toolGroup,"expand","Full screen",() -> manualFull(true));
+        chrome.addView(toolGroup,floating(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        toolGroup.setVisibility(View.GONE);
+        Glass escape = new Glass();
+        action(escape,"collapse","Exit full screen",() -> manualFull(false));
+        exitFull = escape;
+        chrome.addView(escape,floating(Gravity.TOP | Gravity.LEFT));
+        escape.setVisibility(View.GONE);
+
+        rail = new Glass(8);
+        counter = label("",12,host.ink());
+        counter.setGravity(Gravity.CENTER);
+        counter.setMinWidth(dp(48));
+        counter.setPadding(dp(10),0,dp(10),0);
+        counter.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        GradientDrawable grip = new GradientDrawable();
+        grip.setColor((host.ink() & 0xffffff) | 0x80000000);
+        grip.setCornerRadius(dp(1));
+        grip.setBounds(0,0,dp(2),dp(12));
+        counter.setCompoundDrawablePadding(dp(8));
+        counter.setCompoundDrawables(null,null,grip,null);
+        rail.addView(counter,-2,dp(48));
+        counter.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        rail.setFocusable(true);
+        rail.setTooltipText("Drag to navigate or tap to go to page");
+        rail.setOnClickListener(v -> jump());
+        rail.setForeground(new RippleDrawable(ColorStateList.valueOf((host.ink() & 0xffffff) | 0x24000000),
+                null, rounded(Color.WHITE,Color.TRANSPARENT,24)));
+        rail.setOnTouchListener(new View.OnTouchListener() {
+            float startY, startTop;
+            boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startY = e.getRawY();
+                        startTop = rail.getTranslationY();
+                        frame.removeCallbacks(settle);
+                        settlePending = false;
+                        dragging = true;
+                        v.setPressed(true);
+                        moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float delta = e.getRawY()-startY;
+                        if (!moved && Math.abs(delta) < ViewConfiguration.get(host).getScaledTouchSlop()) return true;
+                        moved = true;
+                        float fraction = Math.max(0,Math.min(1,(startTop+delta)/Math.max(1,railTravel())));
+                        int target = Math.round(fraction*(total-1));
+                        rail.setTranslationY(fraction*railTravel());
+                        pages.setSelectionFromTop(target,0);
+                        updateCounter(target);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        v.setPressed(false);
+                        dragging = false;
+                        scheduleSettle();
+                        rail.post(Viewer.this::updateRail);
+                        if (!moved && e.getActionMasked() == MotionEvent.ACTION_UP) v.performClick();
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        FrameLayout.LayoutParams rp = floating(Gravity.TOP | Gravity.RIGHT);
+        rp.topMargin = dp(14)+dp(48)+dp(8);
+        chrome.addView(rail,rp);
+        rail.setVisibility(View.GONE);
+        frame.setOnApplyWindowInsetsListener((v,i) -> {
+            int l=i.getStableInsetLeft(), t=i.getStableInsetTop(), r=i.getStableInsetRight(), b=i.getStableInsetBottom();
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = i.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                l=safe.left; t=safe.top; r=safe.right; b=safe.bottom;
+            } else if (Build.VERSION.SDK_INT >= 28 && i.getDisplayCutout()!=null) {
+                android.view.DisplayCutout cut = i.getDisplayCutout();
+                l=Math.max(l,cut.getSafeInsetLeft()); t=Math.max(t,cut.getSafeInsetTop());
+                r=Math.max(r,cut.getSafeInsetRight()); b=Math.max(b,cut.getSafeInsetBottom());
+            }
+            chrome.setPadding(l,t,r,b);
+            if (overview != null) overview.setPadding(l,t,r,b);
+            updateRail();
+            return i;
+        });
+        chrome.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> updateRail());
+        host.screen(frame);
+        frame.requestApplyInsets();
+
+        previews.count(file,(count,error) -> {
             if (disposed) return;
             content.removeAllViews();
             if (count <= 0) {
-                toolbar.setVisibility(View.GONE);
-                TextView message = label(error != null ? error : "This PDF has no pages.", 16, host.ink());
-                message.setGravity(Gravity.CENTER); message.setPadding(dp(32),0,dp(32),0);
-                content.addView(message,-1,-1); return;
+                TextView message = label(error != null ? error : "This PDF has no pages.",16,host.ink());
+                message.setGravity(Gravity.CENTER);
+                content.addView(message,-1,-1);
+                return;
             }
             total = count;
             pages = new PageList();
-            pages.setDivider(null); pages.setCacheColorHint(0); pages.setPadding(dp(8),dp(6),dp(8),dp(6));
+            pages.setContentDescription(name);
+            pages.setDivider(null);
+            pages.setVerticalScrollBarEnabled(false);
+            pages.setCacheColorHint(0);
             pages.setAdapter(new PageAdapter());
+            content.addView(pages,-1,-1);
+            rail.setVisibility(View.VISIBLE);
+            toolGroup.setVisibility(View.VISIBLE);
             pages.setOnScrollListener(new AbsListView.OnScrollListener() {
-                @Override public void onScrollStateChanged(AbsListView view, int state) {}
-                @Override public void onScroll(AbsListView view, int first, int shown, int all) {
-                    counter.setText((first+1) + " / " + total);
-                    counter.setContentDescription("Page " + (first+1) + " of " + total + ". Go to page");
+                public void onScrollStateChanged(AbsListView view,int state) {
+                    if (state != SCROLL_STATE_IDLE && !dragging && overview == null) showChrome(false);
+                    scheduleSettle();
+                }
+                public void onScroll(AbsListView view,int first,int shown,int all) {
+                    updateRail();
+                    scheduleSettle();
                 }
             });
-            content.addView(pages,-1,-1);
         });
+    }
+
+    private int railTravel() {
+        // Both ends leave a full action row plus its margin and an 8dp gap.
+        int endClearance = dp(14) + dp(48) + dp(8);
+        return Math.max(0,chrome.getHeight()-chrome.getPaddingTop()-chrome.getPaddingBottom()
+                -2*endClearance-dp(48));
+    }
+
+    private void updateCounter(int index) {
+        if (index == displayedPage) return;
+        displayedPage = index;
+        counter.setText((index+1)+"/"+total);
+        rail.setContentDescription("Page "+(index+1)+" of "+total+". Drag to navigate or tap to go to page");
+    }
+
+    private void updateRail() {
+        if (pages == null || dragging) return;
+        int first = current();
+        updateCounter(first);
+        refreshGlass();
+        View row = pages.getChildAt(0);
+        float partial = row == null ? 0 : Math.max(0,-row.getTop())/(float)Math.max(1,row.getHeight());
+        rail.setTranslationY(railTravel()*Math.min(1,(first+partial)/Math.max(1,total-1)));
     }
 
     private int current() { return pages == null ? 0 : pages.getFirstVisiblePosition(); }
@@ -175,7 +323,7 @@ public final class Viewer {
             pages.animate().cancel();
             pages.setAlpha(0.88f);
             pages.setTranslationX(index > previous ? dp(10) : -dp(10));
-            pages.animate().alpha(1f).translationX(0f).setDuration(160)
+            pages.animate().alpha(1f).translationX(0f).setDuration(200)
                     .setInterpolator(new DecelerateInterpolator()).start();
         }
     }
@@ -199,23 +347,62 @@ public final class Viewer {
         });
     }
 
-    @SuppressWarnings("deprecation")
-    private void fullscreen(boolean enable) {
-        if (full == enable) return;
+    private void manualFull(boolean enable) {
         full = enable;
-        View decor = host.getWindow().getDecorView();
-        if (enable) {
-            systemFlags = decor.getSystemUiVisibility();
-            decor.setSystemUiVisibility(systemFlags | View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        } else decor.setSystemUiVisibility(systemFlags);
-        header.setVisibility(enable ? View.GONE : View.VISIBLE);
-        toolbar.setVisibility(enable || (total == 0 && pages != null) ? View.GONE : View.VISIBLE);
-        leaveFull.setVisibility(enable ? View.VISIBLE : View.GONE);
+        showChrome(!enable);
+        exitFull.setVisibility(enable ? View.VISIBLE : View.GONE);
+        (enable ? exitFull : toolGroup).requestFocus();
+    }
+
+    private void showChrome(boolean visible) {
+        AccessibilityManager accessibility = host.getSystemService(AccessibilityManager.class);
+        if (!visible && !full && accessibility != null && accessibility.isTouchExplorationEnabled()) return;
+        if (hidden == !visible || overview != null) return;
+        hidden = !visible;
+        int generation = ++transition;
+        host.getWindow().getDecorView().setSystemUiVisibility(visible ? systemFlags : systemFlags |
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        for (View group : new View[]{backGroup,shareGroup,toolGroup,rail}) {
+            group.animate().cancel();
+            group.setVisibility(View.VISIBLE);
+            if (visible) group.invalidate();
+            group.setImportantForAccessibility(visible ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO :
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            group.animate().alpha(visible ? 1 : 0).scaleX(visible ? 1 : .96f).scaleY(visible ? 1 : .96f)
+                    .translationX(visible ? 0 : group == backGroup ? -dp(8) : dp(8))
+                    .setDuration(200).withEndAction(() -> {
+                        if (generation == transition && hidden && !disposed) group.setVisibility(View.INVISIBLE);
+                    }).start();
+        }
+    }
+
+    private void closeOverview() {
+        pages.setVisibility(View.VISIBLE);
+        LinearLayout panel = overview;
+        if (panel == null) return;
+        panel.animate().cancel();
+        panel.animate().alpha(0).translationY(dp(12)).scaleX(.99f).scaleY(.99f).setDuration(180)
+                .withEndAction(() -> {
+                    frame.removeView(panel);
+                    overview = null;
+                    chrome.setVisibility(View.VISIBLE);
+                    pages.setVisibility(View.VISIBLE);
+                    overviewButton.requestFocus();
+                }).start();
     }
 
     private void thumbnails() {
-        if (total <= 0) return;
+        if (total <= 0 || overview != null) return;
+        int selected = current();
+        overview = new LinearLayout(host);
+        overview.setOrientation(LinearLayout.VERTICAL);
+        overview.setBackgroundColor(host.paper());
+        overview.setPadding(chrome.getPaddingLeft(),chrome.getPaddingTop(),chrome.getPaddingRight(),chrome.getPaddingBottom());
+        overview.setClickable(true);
+        LinearLayout heading = new LinearLayout(host);
+        action(heading,"back","Close page overview",this::closeOverview);
+        heading.addView(label("Pages",20,host.ink()),-2,dp(48));
+        overview.addView(heading,-1,-2);
         GridView grid = new GridView(host);
         grid.setNumColumns(GridView.AUTO_FIT); grid.setColumnWidth(dp(92));
         grid.setPadding(dp(12),dp(8),dp(12),dp(8)); grid.setHorizontalSpacing(dp(8)); grid.setVerticalSpacing(dp(8));
@@ -237,15 +424,25 @@ public final class Viewer {
                 } else cell = (LinearLayout)recycled;
                 ImageView thumb = (ImageView)cell.getChildAt(0);
                 ((TextView)cell.getChildAt(1)).setText(String.valueOf(p+1));
-                cell.setContentDescription("Page " + (p+1));
+                cell.setBackground(rounded(p == selected ? host.surface() : host.paper(),
+                        p == selected ? host.accent() : Color.TRANSPARENT,12));
+                cell.setSelected(p == selected);
+                cell.setContentDescription("Page " + (p+1) + (p == selected ? ", current page" : ""));
+                cell.setOnClickListener(v -> { go(p); closeOverview(); });
                 previews.load(file,p,dp(110),thumb);
                 return cell;
             }
         });
-        dialog = new AlertDialog.Builder(host).setTitle("Pages").setView(grid)
-                .setNegativeButton("Close",null).create();
-        grid.setOnItemClickListener((parent,v,pos,id) -> { go(pos); dialog.dismiss(); });
-        dialog.show(); grid.setSelection(current());
+        grid.setOnItemClickListener((parent,v,pos,id) -> { go(pos); closeOverview(); });
+        overview.addView(grid,-1,-1);
+        chrome.setVisibility(View.INVISIBLE);
+        pages.setVisibility(View.INVISIBLE);
+        frame.addView(overview,-1,-1);
+        overview.setAlpha(0);
+        overview.setTranslationY(dp(12));
+        overview.animate().alpha(1).translationY(0).setDuration(210).start();
+        grid.setSelection(selected);
+        grid.requestFocus();
     }
 
     private int width() {
@@ -308,9 +505,16 @@ public final class Viewer {
             super.onTouchEvent(cancel);
             cancel.recycle();
         }
+        @Override protected void onOverScrolled(int x,int y,boolean clampedX,boolean clampedY) {
+            super.onOverScrolled(x,y,clampedX,clampedY);
+            if (y != sampleOverscroll) scheduleSettle();
+        }
         @Override public boolean onTouchEvent(MotionEvent e) {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                touching = true;
+                frame.removeCallbacks(settle);
+                settlePending = false;
                 pinching = false;
                 pageSwipe = false;
                 verticalScroll = false;
@@ -321,6 +525,13 @@ public final class Viewer {
                 pinching=true;
                 if (!pageSwipe) cancelListTouch(e);
                 pageSwipe = false;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                touching = false;
+                scheduleSettle();
+            } else if (action == MotionEvent.ACTION_MOVE &&
+                    (Math.abs(e.getX()-downX)>touchSlop || Math.abs(e.getY()-downY)>touchSlop || pinching)) {
+                showChrome(false);
             }
             scale.onTouchEvent(e);
             if (pinching) return true;
@@ -384,7 +595,7 @@ public final class Viewer {
             }
             position();
             ViewGroup.LayoutParams row = getLayoutParams();
-            int rowHeight = height + dp(8);
+            int rowHeight = height + dp(2);
             if (page == total - 1) {
                 // Let the last page align at the top even when it is a short landscape sheet.
                 rowHeight = Math.max(rowHeight, pages.getHeight()-pages.getPaddingTop()-pages.getPaddingBottom());
@@ -399,50 +610,122 @@ public final class Viewer {
                 if (p != page || disposed) return;
                 if (failure != null) { error.setText(failure); error.setVisibility(View.VISIBLE); return; }
                 error.setVisibility(View.GONE);
+                refreshGlass();
                 ratios.put(p, h/(float)w);
                 size();
             });
         }
     }
-    private final class Icon extends View {
-        final String symbol;
-        final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Icon(String symbol, String description, Runnable action) {
-            super(host); this.symbol=symbol;
-            setContentDescription(description); setTooltipText(description); setFocusable(true); ripple(this);
-            setOnClickListener(v -> action.run());
-            pen.setColor(host.ink()); pen.setStrokeWidth(1.7f); pen.setStrokeCap(Paint.Cap.ROUND);
-            pen.setStrokeJoin(Paint.Join.ROUND); pen.setStyle(Paint.Style.STROKE);
+    private GradientDrawable rounded(int fill,int border,int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(radius));
+        shape.setStroke(dp(1),border);
+        return shape;
+    }
+
+    private void refreshGlass() {
+        if (chrome == null || hidden || overview != null) return;
+        for (int i=0;i<chrome.getChildCount();i++) chrome.getChildAt(i).invalidate();
+    }
+
+    /** Sample only decoded page pixels beneath each capsule, on the hardware canvas. */
+    private final class Glass extends LinearLayout {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int verticalInset;
+        private final boolean dark = Color.luminance(host.paper()) < .5f;
+        private Backdrop backdrop;
+        Glass() { this(0); }
+        Glass(int insetDp) {
+            super(host);
+            verticalInset = dp(insetDp);
+            setGravity(Gravity.CENTER);
+            setShowDividers(SHOW_DIVIDER_MIDDLE);
+            GradientDrawable spacer = new GradientDrawable();
+            spacer.setColor(Color.TRANSPARENT);
+            spacer.setSize(dp(8),1);
+            setDividerDrawable(spacer);
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view,Outline outline) {
+                    outline.setRoundRect(0,verticalInset,getWidth(),getHeight()-verticalInset,radius());
+                    outline.setAlpha(.45f);
+                }
+            });
+            setClipToOutline(true);
+            setElevation(dp(3));
+            setWillNotDraw(false);
         }
-        @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
-        void lines(Canvas c, float... xy) {
-            Path path=new Path(); path.moveTo(xy[0],xy[1]);
-            for(int i=2;i<xy.length;i+=2) path.lineTo(xy[i],xy[i+1]);
-            c.drawPath(path,pen);
-        }
-        @Override protected void onDraw(Canvas c) {
-            super.onDraw(c);
-            c.save(); c.translate((getWidth()-dp(24))/2f,(getHeight()-dp(24))/2f);
-            c.scale(dp(24)/24f,dp(24)/24f);
-            switch(symbol) {
-                case "back": lines(c,19,12,5,12,12,5); lines(c,5,12,12,19); break;
-                case "share":
-                    lines(c,7,11,16,6); lines(c,7,13,16,18);
-                    c.drawCircle(5,12,2.3f,pen); c.drawCircle(18,5,2.3f,pen); c.drawCircle(18,19,2.3f,pen);
-                    break;
-                case "previous": lines(c,14,6,8,12,14,18); break;
-                case "next": lines(c,10,6,16,12,10,18); break;
-                case "grid":
-                    for (int x:new int[]{4,14}) for(int y:new int[]{4,14})
-                        c.drawRoundRect(x,y,x+6,y+6,1,1,pen); break;
-                case "zoom": c.drawCircle(10,10,6,pen); lines(c,15,15,20,20); lines(c,7.5f,10,12.5f,10);
-                    lines(c,10,7.5f,10,12.5f); break;
-                case "expand": lines(c,4,9,4,4,9,4); lines(c,15,4,20,4,20,9);
-                    lines(c,20,15,20,20,15,20); lines(c,9,20,4,20,4,15); break;
-                case "collapse": lines(c,4,9,9,9,9,4); lines(c,15,4,15,9,20,9);
-                    lines(c,20,15,15,15,15,20); lines(c,9,20,9,15,4,15); break;
+        private float radius() { return (getHeight()-2*verticalInset)/2f; }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            boolean blur = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated() && pages != null;
+            if (blur) {
+                if (backdrop == null) backdrop = new Backdrop(dp(10));
+                backdrop.draw(canvas,this);
             }
-            c.restore();
+            int alpha = dark ? (blur ? 153 : 171) : (blur ? 107 : 161);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor((host.paper() & 0xffffff) | (alpha << 24));
+            canvas.drawRoundRect(0,verticalInset,getWidth(),getHeight()-verticalInset,radius(),radius(),paint);
+            float stroke = host.getResources().getDisplayMetrics().density;
+            float half = stroke/2;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(dark ? 0x55ffffff : 0x30182c24);
+            canvas.drawRoundRect(half,verticalInset+half,getWidth()-half,getHeight()-verticalInset-half,
+                    radius()-half,radius()-half,paint);
+        }
+    }
+
+    @android.annotation.TargetApi(31)
+    private final class Backdrop {
+        private final android.graphics.RenderNode node = new android.graphics.RenderNode("Reader glass");
+        private final int[] capsule = new int[2], page = new int[2];
+        private final int bleed;
+        Backdrop(int radius) {
+            bleed = radius * 2;
+            node.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(radius,radius,
+                    android.graphics.Shader.TileMode.CLAMP));
+        }
+        void draw(Canvas canvas,View surface) {
+            int w=surface.getWidth(), h=surface.getHeight();
+            surface.getLocationInWindow(capsule);
+            node.setPosition(-bleed,-bleed,w+bleed,h+bleed);
+            Canvas recording = node.beginRecording(w+2*bleed,h+2*bleed);
+            try {
+                recording.drawColor(host.surface());
+                recording.translate(bleed,bleed);
+                for (int i=0;i<pages.getChildCount();i++) {
+                    ImageView image = ((PageRow)pages.getChildAt(i)).image;
+                    Drawable drawable = image.getDrawable();
+                    if (!(drawable instanceof BitmapDrawable)) continue;
+                    image.getLocationInWindow(page);
+                    int x=page[0]-capsule[0], y=page[1]-capsule[1];
+                    if (x>=w+bleed || y>=h+bleed || x+image.getWidth()<=-bleed || y+image.getHeight()<=-bleed) continue;
+                    int save = recording.save();
+                    recording.translate(x,y);
+                    recording.concat(image.getImageMatrix());
+                    drawable.draw(recording);
+                    recording.restoreToCount(save);
+                }
+            } finally { node.endRecording(); }
+            canvas.drawRenderNode(node);
+        }
+    }
+
+    private final class Icon extends FrameLayout {
+        Icon(String symbol,String description,Runnable action) {
+            super(host);
+            addView(new Mark(host,symbol,host.ink()),new LayoutParams(dp(20),dp(20),Gravity.CENTER));
+            setContentDescription(description);
+            setTooltipText(description);
+            setFocusable(true);
+            ripple(this);
+            setOnClickListener(v -> action.run());
+        }
+        @Override public CharSequence getAccessibilityClassName() {
+            return android.widget.Button.class.getName();
         }
     }
 }

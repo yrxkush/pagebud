@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private SessionFiles session;
     private Editor editor;
     private FrameLayout shell;
+    private boolean viewerEdgeToEdge;
     private boolean dark, black, pickerImages;
     private Consumer<List<Input>> picked;
     private Runnable saved;
@@ -78,7 +79,9 @@ public final class MainActivity extends Activity {
         shell = new FrameLayout(this);
         shell.setBackgroundColor(paper());
         shell.setOnApplyWindowInsetsListener((v,i)->{
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (viewerEdgeToEdge) {
+                v.setPadding(0, 0, 0, 0);
+            } else if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets safe = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(safe.left,safe.top,safe.right,safe.bottom);
             } else v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
@@ -105,6 +108,12 @@ public final class MainActivity extends Activity {
     public int accent() { return dark ? 0xffa5d9b9 : 0xff285e48; }
     public int paper() { return black ? Color.BLACK : dark ? 0xff171b19 : 0xfff8f8f3; }
     public int surface() { return black ? 0xff101410 : dark ? 0xff222a25 : 0xffeef1e9; }
+    void viewerEdgeToEdge(boolean enabled) {
+        viewerEdgeToEdge = enabled;
+        if (enabled) shell.setPadding(0, 0, 0, 0);
+        shell.requestApplyInsets();
+    }
+
     public void screen(View v) {
         View previous = shell.getChildAt(0);
         boolean navigate = previous != null && (previous instanceof ScrollView || v instanceof ScrollView);

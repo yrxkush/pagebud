@@ -26,6 +26,25 @@ final class Mark extends View {
         pen.setColor(tint); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(1.65f);
         pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeCap(Paint.Cap.ROUND);
         switch(glyph) {
+            case "back": line(c,19,12,5,12,12,5); line(c,5,12,12,19); break;
+            case "share":
+                line(c,7,11,16,6); line(c,7,13,16,18);
+                c.drawCircle(5,12,2.3f,pen); c.drawCircle(18,5,2.3f,pen); c.drawCircle(18,19,2.3f,pen);
+                break;
+            case "previous": line(c,14,6,8,12,14,18); break;
+            case "next": line(c,10,6,16,12,10,18); break;
+            case "overview":
+                for (int y=6;y<=18;y+=6) line(c,4,y,20,y);
+                break;
+            case "grip":
+                line(c,9,7,12,4,15,7); line(c,9,17,12,20,15,17);
+                line(c,8,12,16,12); break;
+            case "zoom": c.drawCircle(10,10,6,pen); line(c,15,15,20,20); line(c,7.5f,10,12.5f,10);
+                line(c,10,7.5f,10,12.5f); break;
+            case "expand": line(c,4,9,4,4,9,4); line(c,15,4,20,4,20,9);
+                line(c,20,15,20,20,15,20); line(c,9,20,4,20,4,15); break;
+            case "collapse": line(c,4,9,9,9,9,4); line(c,15,4,15,9,20,9);
+                line(c,20,15,15,15,15,20); line(c,9,20,9,15,4,15); break;
             case "merge":
                 line(c,4,4,4,9,12,14,12,21); line(c,20,4,20,9,12,14);
                 line(c,8.5f,17.5f,12,21,15.5f,17.5f); break;
