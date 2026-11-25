@@ -1,68 +1,114 @@
-# Pagebud
+<h1 align="center">Pagebud</h1>
+<p align="center">An offline PDF toolbox for Android — merge, organize, split and convert on your device.</p>
 
-Pagebud is a free, offline PDF toolbox for Android 8.0 and later. Pick files with Android’s system picker, arrange or edit them, and save a new document where you choose. Pagebud 1.1.0 requests zero Android permissions, including network permissions. It has no accounts, advertisements, analytics or subscriptions.
+<p align="center">
+  <a href="https://github.com/yrxkush/pagebud/releases/latest"><img src="https://img.shields.io/github/v/release/yrxkush/pagebud" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&amp;logoColor=white" alt="Android 8.0 or later, API 26">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue" alt="Apache-2.0 license"></a>
+  <a href="https://github.com/yrxkush/pagebud/actions/workflows/debug-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/yrxkush/pagebud/debug-apk.yml?label=debug%20APK" alt="Debug APK build status"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/yrxkush/pagebud/releases/latest/download/Pagebud.apk"><img src="https://img.shields.io/badge/Download%20APK-v1.1.0-2EA043?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download Pagebud v1.1.0 APK"></a>
+</p>
 
-## What you can do
+## Overview
 
-| Tool | Use it for |
+Pagebud brings everyday PDF tasks into a native Android app. Choose documents with the system file picker, make your changes, and save a new file to a destination you choose.
+
+Processing happens on your device. The app declares no Android permissions, including internet access, and includes no account, advertising or analytics integration. Use local files for fully offline access; cloud storage providers shown in the system picker may need their own connection.
+
+## Features
+
+| Tool | What it does |
 |---|---|
-| Merge PDF | Preview documents, drag their handles into order, and name the combined PDF in the save dialog. |
-| Image to PDF | Arrange JPEG, PNG, WebP or device-supported HEIC images. Choose original dimensions, A3, A4 or Letter, orientation, margins and quality. Original is the default. |
-| Organize pages | Select multiple pages, drag to reorder, rotate, duplicate, delete or extract. Insert pages from another PDF or an image. Undo or redo changes before saving. |
-| Split PDF | Preview page ranges or individual pages. One output saves as a PDF. Multiple outputs save together as a ZIP of separate PDFs. |
-| Compress PDF | See the measured saving before exporting. Lossless compression can leave an already optimized document at its original size. |
-| PDF viewer | Open a PDF from the app or a file manager. Scroll, pinch to zoom, swipe horizontally at fit width, jump by thumbnail, enter full screen or share using the Android Sharesheet. |
+| Merge PDFs | Preview documents and arrange them before combining them. |
+| Image to PDF | Arrange images and choose original dimensions, A3, A4 or Letter, orientation, margins and image quality. |
+| Organize pages | Reorder, rotate, duplicate, delete or extract pages; insert PDFs or images; undo and redo edits. |
+| Split PDFs | Choose page ranges or individual pages. Save one output as a PDF or multiple outputs together in a ZIP. |
+| Compress PDFs | Check the measured savings from lossless compression before saving. |
+| PDF viewer | Scroll, pinch to zoom, navigate with thumbnails, use full screen and share through Android's Sharesheet. |
+| Appearance | Follow the system theme or select light, dark or AMOLED black. |
 
-Use the appearance control on the home screen to follow the system theme or choose light, dark or AMOLED black. A tap on a reorder handle also opens the position menu.
+## Screenshots
 
-## How it works and how it differs
+Screenshots have not been added yet. The table below reserves space for future captures in `docs/screenshots/`; it does not reference existing images.
 
-Cloud converters typically require uploading a document. Pagebud reads user-selected files into a private local session and processes them on the device. Choose a local folder for fully offline access. Sharing is explicit and grants the recipient read access to the selected PDF.
+| Home | Page editor | PDF viewer |
+|---|---|---|
+| Placeholder — `docs/screenshots/` | Placeholder — `docs/screenshots/` | Placeholder — `docs/screenshots/` |
 
-Structural page editing copies PDF objects so text remains searchable and vector artwork retains its resolution. A separate isolated Android process renders the previews. Image conversion handles orientation, preserves eligible original JPEG streams and processes other images one at a time. Saving stages the output before opening Android’s destination picker. Your source files remain available for another edit.
+## How it works
 
-## Project structure and stack
+1. **Choose files.** Android's system picker grants access to selected documents, which Pagebud copies into a private local session.
+2. **Make changes.** PDFBox-Android handles PDF operations. Android's PDF renderer generates previews in an isolated process. Image conversion uses Android's image decoders.
+3. **Save or share.** Pagebud stages the output before opening the destination picker. Sharing grants the receiving app read access to the selected PDF.
 
-| Path | Contents |
+## How it is different
+
+Pagebud processes documents locally without an upload service or account. Structural page editing copies PDF objects instead of turning every page into an image, preserving searchable text and vector artwork in supported documents. File selection and export use Android's standard storage interface.
+
+## Install
+
+Requires **Android 8.0 or later (API 26)**.
+
+1. Download **Pagebud.apk** using the button above or from [GitHub Releases](https://github.com/yrxkush/pagebud/releases).
+2. **Uninstall older Pagebud installations first.** These downloads are debug-signed builds, and signing keys can differ between workflow runs, preventing an in-place update. Save any work you need before uninstalling.
+3. Open the APK on your device. If prompted, enable **Install unknown apps** (unknown sources) for the browser or file manager opening it.
+4. Complete installation. You can turn that installation permission off afterward.
+
+The configured app version is **1.1.0**; debug builds add the `-debug` suffix. The download link becomes available when a tagged release publishes its APK.
+
+## Build from source
+
+Use **JDK 17** and an Android SDK with **Platform 35** and **Build Tools 35.0.0**. Open the project in Android Studio, or configure your local SDK and run from the repository root:
+
+```sh
+git clone https://github.com/yrxkush/pagebud.git
+cd pagebud
+./gradlew --no-daemon :app:assembleDebug
+```
+
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The first build needs internet access to download dependencies.
+
+The [debug APK workflow](.github/workflows/debug-apk.yml) also provides a `Pagebud-debug` artifact. The [release workflow](.github/workflows/release.yml) builds a debug APK when a `v*` tag is pushed and publishes it as `Pagebud.apk` on a GitHub Release.
+
+## Tech stack
+
+- **Java and native Android Views** for the interface.
+- **PDFBox-Android** for PDF editing and assembly.
+- **Android PdfRenderer and bitmap decoders** for previews and images.
+- **Android storage picker and Sharesheet** for file access and sharing.
+- **Gradle with Kotlin DSL** for builds and **GitHub Actions** for automation.
+
+See [Dependencies](DEPENDENCIES.md) for versions and third-party licenses.
+
+## Project structure
+
+| Path | Purpose |
 |---|---|
-| app/src/main/java/app/folio | Native Java activity and Views, editor, viewer, PDF and image engines, isolated rendering service, session storage and share provider |
-| app/src/main/res and AndroidManifest.xml under app/src/main | Icons, themes, components and intent filters |
-| app/src/androidTest | On-device UI and provider tests with synthetic fixtures |
-| tests, tools/checks and verification | Host PDF, storage, image and split checks |
-| gradle/wrapper and Gradle Kotlin DSL files | Gradle 8.13, Android Gradle Plugin 8.11.1, compile and target SDK 35, minimum SDK 26 |
-| .github/workflows/debug-apk.yml | Debug build and artifact upload |
+| `app/src/main/java/app/folio/` | Interface, PDF and image engines, viewer, rendering service and session storage |
+| `app/src/main/res/` | Themes and drawable resources |
+| `app/src/main/AndroidManifest.xml` | App components and file-opening intent filters |
+| `app/src/androidTest/` | On-device checks and synthetic fixtures |
+| `tests/`, `tools/checks/`, `verification/` | Host checks and verification helpers |
+| `gradle/` | Gradle wrapper |
+| `.github/workflows/` | Debug APK and tagged release builds |
+| `licenses/` | Third-party licenses and notices |
 
-PDFBox-Android handles structural editing. Android provides PdfRenderer, bitmap decoders, storage pickers and sharing. The release application ID is app.folio for compatibility with earlier Folio installs. The debug ID is app.folio.debug.
+## Known issues
 
-## Open and build on a Mac
+- **Compression needs improvement.** Lossless compression may provide little or no reduction for an already optimized PDF.
+- Encrypted PDFs cannot be edited. Structural page operations reject interactive forms, signed documents and layered PDFs. Some annotations, tags and document-level metadata may be lost during page assembly.
+- Imports are limited to 512 MiB per file. Large images can exceed available memory; HEIC support depends on device codecs.
+- Preserved original JPEG data can include EXIF location metadata.
+- Interrupted sessions lose unsaved work. An interrupted export can leave a partial destination file.
 
-1. Extract this ZIP. In VS Code, choose **File → Open Folder** and select the Pagebud folder containing settings.gradle.kts. Browsing the code requires only an editor.
-2. To build, install JDK 17 and install Android SDK Platform 35, Build Tools 35.0.0 and Platform Tools using Android Studio’s SDK Manager. Android Studio can also open this same root folder directly.
-3. In a terminal at the project root, set the following variables. Adjust the SDK path if SDK Manager shows a different location.
+## Contributing
 
-~~~sh
-export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-bash ./gradlew :app:assembleDebug
-~~~
+Issues and pull requests are welcome. Include reproduction steps, the Android version and a non-sensitive sample document when reporting a problem. Keep changes focused and explain how you verified them.
 
-The first build downloads Gradle and dependencies. The installed app works offline. The installable debug file is **app/build/outputs/apk/debug/app-debug.apk**. Transfer it to your phone and open it, or connect a USB-debugging device and run:
+Read [TESTS.md](TESTS.md) for verification guidance, [RESEARCH.md](RESEARCH.md) for engineering context and [SECURITY.md](SECURITY.md) for security considerations. Do not include private documents, credentials or signing material in contributions.
 
-~~~sh
-"$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
-~~~
+## License
 
-## Get a debug APK from GitHub
-
-Once the repository is on GitHub with Actions enabled, a push or pull request starts **Build debug APK**. You can also select **Actions → Build debug APK → Run workflow** on the default branch. Open a successful run, download **Pagebud-debug** under **Artifacts**, then extract the APK. The workflow uses read-only repository access, needs no signing secrets and retains artifacts for 14 days. GitHub-hosted jobs can generate different debug keys across runs. Android requires matching keys to update an existing installation.
-
-Release upgrades of Pagebud require the original release signing key. Keep signing material outside the repo. The Gradle configuration reads release signing settings from the process environment.
-
-## Known issues and limits
-
-- Encrypted PDFs cannot be edited. Structural page operations also reject interactive forms, signed documents and layered PDFs. Some advanced annotations, tags and document-level metadata can be lost during page assembly.
-- Imported files are limited to 512 MiB each. Very large images may exceed a phone’s memory budget. HEIC depends on device codecs. Original JPEG streams can retain EXIF location metadata.
-- Interrupted editing sessions lose unsaved work. An interrupted provider write can leave a partial destination file.
-- The Android PDFBox port trails upstream Apache PDFBox. One debug emulator test timed out during renderer startup. Reopening the document retries the preview. The signed release passed the recorded swipe and sharing checks.
-
-See [test results](TESTS.md), [engineering decisions](RESEARCH.md), [security details](SECURITY.md), [dependencies and licenses](DEPENDENCIES.md) and [GitHub About settings](.github/ABOUT.md). Pagebud’s own source is licensed under [Apache-2.0](LICENSE).
+Pagebud's source is licensed under [Apache-2.0](LICENSE). Third-party components retain their respective licenses; see [DEPENDENCIES.md](DEPENDENCIES.md) and [licenses/](licenses/).
