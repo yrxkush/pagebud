@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:allowBackup="false" android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="false"
+        android:label="Pagebud" android:icon="@drawable/folio_mark" android:theme="@style/FolioTheme"
+        android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="application/pdf"/>
+            </intent-filter>
+        </activity>
+        <provider android:name=".SharePdf" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true" />
+        <service android:name=".RenderService" android:process=":render" android:isolatedProcess="true" android:exported="false"/>
+    </application>
+</manifest>

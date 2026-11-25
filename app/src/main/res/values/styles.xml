@@ -1,0 +1,14 @@
+<resources>
+    <style name="FolioLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#28644F</item>
+        <item name="android:windowBackground">#F8F8F3</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="FolioDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A4D7B9</item>
+        <item name="android:windowBackground">#171B19</item>
+    </style>
+    <style name="FolioTheme" parent="FolioLight"/>
+</resources>

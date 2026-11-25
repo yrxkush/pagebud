@@ -1,0 +1,53 @@
+package app.folio;
+
+import android.content.Context;
+import android.graphics.*;
+import android.view.View;
+
+/** A small set of line icons on a shared 24-unit grid. */
+final class Mark extends View {
+    private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final String glyph;
+    private final int tint;
+    Mark(Context context, String glyph, int tint) {
+        super(context);
+        this.glyph = glyph;
+        this.tint = tint;
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+    void line(Canvas c,float... pairs) {
+        Path path=new Path(); path.moveTo(pairs[0],pairs[1]);
+        for(int i=2;i<pairs.length;i+=2) path.lineTo(pairs[i],pairs[i+1]);
+        c.drawPath(path,pen);
+    }
+    @Override protected void onDraw(Canvas c) {
+        float scale=Math.min(getWidth(),getHeight())/24f;
+        c.save(); c.translate((getWidth()-24*scale)/2,(getHeight()-24*scale)/2); c.scale(scale,scale);
+        pen.setColor(tint); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(1.65f);
+        pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeCap(Paint.Cap.ROUND);
+        switch(glyph) {
+            case "merge":
+                line(c,4,4,4,9,12,14,12,21); line(c,20,4,20,9,12,14);
+                line(c,8.5f,17.5f,12,21,15.5f,17.5f); break;
+            case "image":
+                c.drawRoundRect(3,4,21,20,2,2,pen); c.drawCircle(8,9,1.4f,pen);
+                line(c,4,17,9,13,12,15,16,10,21,15); break;
+            case "organize":
+                c.drawRoundRect(3,3,11,12,1.2f,1.2f,pen); c.drawRoundRect(14,3,21,9,1.2f,1.2f,pen);
+                c.drawRoundRect(3,15,11,21,1.2f,1.2f,pen); c.drawRoundRect(14,12,21,21,1.2f,1.2f,pen); break;
+            case "split":
+                line(c,12,21,12,14,5,8,5,3); line(c,2,6,5,3,8,6);
+                line(c,12,14,19,8,19,3); line(c,16,6,19,3,22,6); break;
+            case "compress":
+                line(c,3,3,9,9,4,9); line(c,9,9,9,4);
+                line(c,21,21,15,15,20,15); line(c,15,15,15,20);
+                line(c,14,3,19,3,21,5,21,10); line(c,3,14,3,19,5,21,10,21); break;
+            case "viewer":
+                line(c,3,5,7,4,12,6,17,4,21,5,21,19,17,18,12,20,7,18,3,19,3,5); line(c,12,6,12,20); break;
+            case "theme":
+                c.drawCircle(12,12,8,pen); pen.setStyle(Paint.Style.FILL); c.drawArc(4,4,20,20,90,180,true,pen); break;
+            case "chevron": line(c,9,6,15,12,9,18); break;
+        }
+        c.restore();
+    }
+}

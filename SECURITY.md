@@ -1,0 +1,12 @@
+# Security and privacy
+Both APK manifests request zero permissions. The exported activity receives content URIs from Android file managers. Native preview rendering runs in a non-exported isolated service with a read-only file descriptor. Structural PDF processing runs in the app process with bounded scratch storage. Provider display names are labels. Generated private filenames control all staging paths. Backup is disabled.
+
+Outputs are staged before export. File locking protects active sessions during orphan cleanup. Process termination during a provider write can leave a partial destination. Select a local folder for offline access. OS-level file pickers and installed providers operate under their own permissions.
+
+The Maven OSV batch check returned no matching records for the pinned port, upstream PDFBox and FontBox versions, and Bouncy Castle modules. Separate upstream advisory review identified attachment-extraction example issues outside the app's code path. The Android PDFBox port trails upstream releases. See RESEARCH.md for advisory links and limitations.
+
+The app receives access to individual provider URIs selected by the user. It stages up to 256 selections per picker result, limits each input to 512 MiB and checks the private partition for 24 MiB of remaining space while copying. Generated ZIP entry names never use a provider-supplied path. PDF page operations reject encryption and signatures. On ordinary JPEGs, choosing Original retains the camera’s original encoded stream, including any embedded EXIF metadata such as location. Sharing the resulting document can disclose that metadata to its recipient.
+
+The APK audit used Android SDK Build Tools 35.0.0. `aapt dump permissions` printed only the package line for each 1.0.1 APK. Both APKs passed `apksigner verify` with APK Signature Scheme v2, and `zipalign -c -P 16 4`. The release signing certificate SHA-256 fingerprint is `db13c60eb004b938dee843553e86eb1ab03fe8b8fe27273b107d67a78f338ba8`. Compare the downloaded file against the separately supplied SHA-256 digest.
+
+Pagebud shares a document only when the user invokes Share PDF and selects a destination. The receiving app obtains temporary read access to that individual PDF. A private cache keeps the shared copy available after leaving the viewer. The provider rejects expired links after 24 hours. A recipient can keep a copy under its own storage and privacy rules.
