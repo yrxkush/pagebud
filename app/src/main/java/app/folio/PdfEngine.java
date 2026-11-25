@@ -21,7 +21,12 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
-import java.util.zip.InflaterInputStream;
+import com.tom_roush.pdfbox.pdmodel.common.PDStream;
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle;
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB;
+import com.tom_roush.pdfbox.text.PDFTextStripper;
+import com.tom_roush.pdfbox.text.TextPosition;
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject;
 
 /** Structural PDF operations. All files are private staging files, never provider paths. */
 public final class PdfEngine {
@@ -36,7 +41,12 @@ public final class PdfEngine {
         public final File source;
         public final int index;
         public final int rotation;
+        final String mergeName;
         public Page(File source, int index, int rotation) {
+            this(source, index, rotation, null);
+        }
+        Page(File source, int index, int rotation, String mergeName) {
+            this.mergeName = mergeName;
             this.source = source;
             this.index = index;
             this.rotation = rotation;
@@ -55,6 +65,27 @@ public final class PdfEngine {
     }
 
     private static PDDocument open(File source) throws IOException {
+        return open(source, null);
+    }
+
+    private static final class ParseFailure extends IOException {
+        ParseFailure(Throwable cause) { super(cause.getMessage(), cause); }
+    }
+
+    private static PDDocument open(File source, String mergeName) throws IOException {
+        try {
+            return parse(source, false);
+        } catch (ParseFailure strict) {
+            if (mergeName == null) throw strict;
+            try {
+                return parse(source, true);
+            } catch (ParseFailure damaged) {
+                throw new IOException("This file looks damaged or incomplete — " + mergeName, damaged);
+            }
+        }
+    }
+
+    private static PDDocument parse(File source, boolean lenient) throws IOException {
         if (!source.isFile() || source.length() == 0 || source.length() > 512 * MIB)
             throw new IOException("Choose a nonempty PDF smaller than 512 MiB.");
         RandomAccessBufferedFileInputStream data = new RandomAccessBufferedFileInputStream(source);
@@ -64,8 +95,14 @@ public final class PdfEngine {
         try {
             work = new ScratchFile(scratch(source));
             PDFParser parser = new PDFParser(data, "", work);
-            parser.setLenient(false);
-            parser.parse();
+            parser.setLenient(lenient);
+            try {
+                parser.parse();
+            } catch (InvalidPasswordException protectedFile) {
+                throw protectedFile;
+            } catch (IOException | RuntimeException | StackOverflowError damaged) {
+                throw new ParseFailure(damaged);
+            }
             doc = parser.getPDDocument();
             if (doc.isEncrypted()) throw new IOException("Encrypted PDFs cannot be edited.");
             if (doc.getNumberOfPages() < 1 || doc.getNumberOfPages() > MAX_PAGES)
@@ -85,7 +122,11 @@ public final class PdfEngine {
     }
 
     public static int count(File source) throws IOException {
-        try (PDDocument doc = open(source)) {
+        return count(source, null);
+    }
+
+    static int count(File source, String mergeName) throws IOException {
+        try (PDDocument doc = open(source, mergeName)) {
             return doc.getNumberOfPages();
         } catch (RuntimeException | StackOverflowError e) {
             throw new IOException("The PDF structure is damaged or too complex.", e);
@@ -114,8 +155,12 @@ public final class PdfEngine {
         private final List<PDPage> originals;
 
         public SplitSession(File file) throws IOException {
+            this(file, null);
+        }
+
+        private SplitSession(File file, String mergeName) throws IOException {
             this.file = file;
-            this.document = open(file);
+            this.document = open(file, mergeName);
             boolean ready = false;
             try {
                 checkEditable(document, true);
@@ -171,7 +216,7 @@ public final class PdfEngine {
                 int done = 0;
                 for (Map.Entry<File,List<Integer>> group : groups.entrySet()) {
                     check(progress, done, pages.size());
-                    try (SplitSession owned = existing == null ? new SplitSession(group.getKey()) : null) {
+                    try (SplitSession owned = existing == null ? new SplitSession(group.getKey(), pages.get(group.getValue().get(0)).mergeName) : null) {
                         SplitSession session = existing == null ? owned : existing;
                         PDDocument source = session.document;
                         List<PDPage> originals = session.originals;
@@ -312,7 +357,7 @@ public final class PdfEngine {
     }
 
     public enum Level {
-        LOW(270, 88), MEDIUM(175, 74), HIGH(120, 52);
+        LOW(150, 80), MEDIUM(110, 60), HIGH(72, 40);
         final int dpi, quality;
         Level(int dpi, int quality) { this.dpi = dpi; this.quality = quality; }
     }
@@ -363,103 +408,147 @@ public final class PdfEngine {
         }
     };
 
-    // Only ordinary opaque images with self-contained semantics are interchangeable.
-    // Preserve masks, profiles, Decode arrays, metadata, tagging and alternate images.
-    private static final Set<String> IMAGE_KEYS = new HashSet<>(Arrays.asList(
-            "Type", "Subtype", "Width", "Height", "ColorSpace", "BitsPerComponent", "Filter", "Length"));
+    // Only the linear part of the CTM affects the drawn dimensions of an image.
+    private static final double[] IDENTITY = {1, 0, 0, 1};
 
-    private static boolean simpleImage(COSStream stream) {
-        for (COSName key : stream.keySet()) if (!IMAGE_KEYS.contains(key.getName())) return false;
-        String space = stream.getNameAsString("ColorSpace");
-        COSBase filter = stream.getDictionaryObject("Filter");
-        return "Image".equals(stream.getNameAsString("Subtype")) &&
-                ("DeviceRGB".equals(space) || "DeviceGray".equals(space)) &&
-                (filter == null || COSName.FLATE_DECODE.equals(filter) || COSName.DCT_DECODE.equals(filter)) &&
-                stream.getInt("BitsPerComponent") == 8;
+    private static double[] concat(double[] parent, double[] local) {
+        return new double[]{
+                parent[0]*local[0] + parent[2]*local[1], parent[1]*local[0] + parent[3]*local[1],
+                parent[0]*local[2] + parent[2]*local[3], parent[1]*local[2] + parent[3]*local[3]};
     }
 
-    // Parse placement only on simple pages. Resource uses inside forms, tiling
-    // patterns and glyph streams can have a different CTM from the page itself.
-    private static Map<COSName, Double> placement(PDPage page, COSDictionary xobjects) throws IOException {
-        COSDictionary resources = page.getResources().getCOSObject();
-        if (resources.containsKey("Pattern")) return Collections.emptyMap();
-        COSDictionary spaces = resources.getCOSDictionary(COSName.COLORSPACE);
-        if (spaces != null && (spaces.containsKey("DefaultRGB") || spaces.containsKey("DefaultGray")))
-            return Collections.emptyMap();
-        COSDictionary states = resources.getCOSDictionary(COSName.EXT_G_STATE);
-        if (states != null) for (COSName key : states.keySet()) {
-            COSDictionary state = states.getCOSDictionary(key);
-            if (state == null || state.getDictionaryObject("SMask") instanceof COSDictionary)
-                return Collections.emptyMap();
-        }
-        COSDictionary fonts = resources.getCOSDictionary(COSName.FONT);
-        if (fonts != null) for (COSName key : fonts.keySet()) {
-            COSDictionary font = fonts.getCOSDictionary(key);
-            if (font == null || "Type3".equals(font.getNameAsString("Subtype"))) return Collections.emptyMap();
-        }
-        for (COSName key : xobjects.keySet()) {
-            COSDictionary obj = xobjects.getCOSDictionary(key);
-            if (obj == null || !"Image".equals(obj.getNameAsString("Subtype"))) return Collections.emptyMap();
-        }
-        // Bound decoded content before tokenization (including inline-image data).
-        ByteArrayOutputStream content = new ByteArrayOutputStream();
-        try (InputStream in = page.getContents()) {
-            byte[] buf = new byte[8192];
+    private static final class Draw {
+        final COSName name;
+        final double[] matrix;
+        Draw(COSName name, double[] matrix) { this.name = name; this.matrix = matrix; }
+    }
+
+    // Cap inline-image/parser allocations. If a placement cannot be measured,
+    // abandon the placement pass before modifying any shared image resources.
+    private static List<Draw> draws(InputStream contents, CompressionResult report) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (InputStream in = contents) {
+            byte[] buffer = new byte[8192];
             int n;
-            while ((n = in.read(buf)) != -1) {
-                if (content.size() + n > 1024 * 1024) return Collections.emptyMap();
-                content.write(buf, 0, n);
+            while ((n = in.read(buffer)) != -1) {
+                if (bytes.size() + n > 2 * MIB) return null;
+                bytes.write(buffer, 0, n);
             }
         }
-        PDFStreamParser parser = new PDFStreamParser(content.toByteArray());
-        Map<COSName, Double> inchesPerPixel = new HashMap<>();
+        PDFStreamParser parser = new PDFStreamParser(bytes.toByteArray());
+        List<Draw> draws = new ArrayList<>();
         ArrayDeque<double[]> stack = new ArrayDeque<>();
-        double[] m = {1, 0, 0, 1};
-        List<Object> operands = new ArrayList<>(6);
+        double[] matrix = IDENTITY;
+        List<Object> args = new ArrayList<>(7);
         Object token;
         while ((token = parser.parseNextToken()) != null) {
             if (!(token instanceof Operator)) {
-                if (operands.size() < 7) operands.add(token);
+                if (args.size() < 7) args.add(token);
                 continue;
             }
-            String op = ((Operator)token).getName();
-            if ("q".equals(op)) {
-                if (stack.size() == 128) return Collections.emptyMap();
-                stack.push(m);
-            } else if ("Q".equals(op)) {
-                if (stack.isEmpty()) return Collections.emptyMap();
-                m = stack.pop();
-            } else if ("cm".equals(op)) {
-                if (operands.size() != 6) return Collections.emptyMap();
-                for (Object v : operands) if (!(v instanceof COSNumber)) return Collections.emptyMap();
-                double a = number(operands, 0), b = number(operands, 1);
-                double c = number(operands, 2), d = number(operands, 3);
-                m = new double[]{m[0]*a+m[2]*b, m[1]*a+m[3]*b, m[0]*c+m[2]*d, m[1]*c+m[3]*d};
-            } else if ("Do".equals(op) && operands.size() == 1 && operands.get(0) instanceof COSName) {
-                COSName key = (COSName)operands.get(0);
-                COSDictionary image = xobjects.getCOSDictionary(key);
-                if (image != null) {
-                    double pitch = page.getUserUnit()/72d * Math.max(Math.hypot(m[0],m[1])/image.getInt("Width"),
-                            Math.hypot(m[2],m[3])/image.getInt("Height"));
-                    if (pitch > 0 && Double.isFinite(pitch))
-                        inchesPerPixel.put(key, Math.max(inchesPerPixel.getOrDefault(key, 0d), pitch));
-                }
+            switch (((Operator)token).getName()) {
+                case "q":
+                    if (stack.size() >= 256) return null;
+                    stack.push(matrix);
+                    break;
+                case "Q":
+                    if (stack.isEmpty()) return null;
+                    matrix = stack.pop();
+                    break;
+                case "cm":
+                    if (args.size() != 6) return null;
+                    double[] next = new double[4];
+                    for (int i = 0; i < 4; i++) {
+                        if (!(args.get(i) instanceof COSNumber)) return null;
+                        next[i] = ((COSNumber)args.get(i)).floatValue();
+                    }
+                    matrix = concat(matrix, next);
+                    break;
+                case "BI":
+                    report.skip("inline", 1);
+                    break;
+                case "Do":
+                    if (args.size() != 1 || !(args.get(0) instanceof COSName) || draws.size() >= 50000)
+                        return null;
+                    draws.add(new Draw((COSName)args.get(0), matrix));
+                    break;
             }
-            operands.clear();
+            args.clear();
         }
-        return inchesPerPixel;
+        return draws;
     }
 
-    private static double number(List<Object> operands, int index) {
-        return ((COSNumber)operands.get(index)).floatValue();
+    private static final class Placement {
+        final Map<COSDictionary, Set<COSName>> references = new IdentityHashMap<>();
+        double widthInches, heightInches;
+        COSDictionary resources;
+        boolean conflictingSpaces;
+        String skipReason;
+
+        COSStream skip(COSStream source, String reason) {
+            skipReason = reason;
+            return source;
+        }
+
+        void record(COSDictionary objects, COSName name, COSDictionary context, double width, double height) {
+            references.computeIfAbsent(objects, unused -> new HashSet<>()).add(name);
+            if (resources != null && resources.getDictionaryObject("ColorSpace") != context.getDictionaryObject("ColorSpace"))
+                conflictingSpaces = true;
+            resources = context;
+            widthInches = Math.max(widthInches, width);
+            heightInches = Math.max(heightInches, height);
+        }
+    }
+
+    private static final class ImageSurvey {
+        final Map<COSStream, Placement> images = new IdentityHashMap<>();
+        final Set<COSStream> active = Collections.newSetFromMap(new IdentityHashMap<>());
+        int visits;
+        final CompressionResult report;
+        ImageSurvey(CompressionResult report) { this.report = report; }
+
+        boolean visit(List<Draw> draws, COSDictionary resources, double[] parent) throws IOException {
+            if (draws == null) return false;
+            COSDictionary objects = resources.getCOSDictionary(COSName.XOBJECT);
+            if (objects == null) return true;
+            for (Draw draw : draws) {
+                check(null, 0, 1);
+                if (++visits > 250000) return false;
+                COSBase value = objects.getDictionaryObject(draw.name);
+                if (!(value instanceof COSStream)) continue;
+                COSStream stream = (COSStream)value;
+                double[] m = concat(parent, draw.matrix);
+                if ("Form".equals(stream.getNameAsString("Subtype"))) {
+                    if (active.size() >= 48 || !active.add(stream)) return false;
+                    COSArray transform = stream.getCOSArray(COSName.MATRIX);
+                    if (transform != null) {
+                        if (transform.size() != 6) return false;
+                        double[] local = new double[4];
+                        for (int i = 0; i < 4; i++) {
+                            if (!(transform.getObject(i) instanceof COSNumber)) return false;
+                            local[i] = ((COSNumber)transform.getObject(i)).floatValue();
+                        }
+                        m = concat(m, local);
+                    }
+                    COSDictionary local = stream.getCOSDictionary(COSName.RESOURCES);
+                    if (!visit(draws(stream.createInputStream(), report), local == null ? resources : local, m)) return false;
+                    active.remove(stream);
+                } else if ("Image".equals(stream.getNameAsString("Subtype"))) {
+                    double width = Math.hypot(m[0], m[1]), height = Math.hypot(m[2], m[3]);
+                    if (width > 0 && height > 0 && Double.isFinite(width) && Double.isFinite(height))
+                        images.computeIfAbsent(stream, unused -> new Placement())
+                                .record(objects, draw.name, resources, width, height);
+                }
+            }
+            return true;
+        }
     }
 
     private static Raster readSamples(COSStream stream, int width, int height, int channels, int sample)
             throws IOException {
         Raster result = new Raster((width+sample-1)/sample, (height+sample-1)/sample);
         byte[] row = new byte[width*channels];
-        try (InputStream raw = stream.createRawInputStream();
-             DataInputStream in = new DataInputStream(stream.getFilters() == null ? raw : new InflaterInputStream(raw))) {
+        try (DataInputStream in = new DataInputStream(stream.createInputStream())) {
             int[] sums = new int[result.width * 3];
             for (int top = 0; top < height; top += sample) {
                 Arrays.fill(sums, 0);
@@ -505,196 +594,259 @@ public final class PdfEngine {
         return result;
     }
 
-    private static boolean plainJpeg(COSStream image, int channels) throws IOException {
-        // An embedded ICC profile or Adobe color transform can change the platform decoder's colors.
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(image.createRawInputStream()))) {
-            if (in.readUnsignedShort() != 0xffd8) return false;
-            boolean frame = false;
-            for (int segments = 0; segments < 4096; segments++) {
-                if (in.read() != 255) return false;
-                int tag;
-                do { tag = in.read(); } while (tag == 255);
-                if (tag == 0xda) return frame;
-                if (tag < 0 || tag == 0xd9 || tag == 0xe2 || tag == 0xee) return false;
-                int remaining = in.readUnsignedShort() - 2;
-                if (remaining < 0) return false;
-                if (tag == 0xc0 || tag == 0xc1 || tag == 0xc2) {
-                    if (remaining < 6 || in.readUnsignedByte() != 8 ||
-                            in.readUnsignedShort() != image.getInt("Height") ||
-                            in.readUnsignedShort() != image.getInt("Width") ||
-                            in.readUnsignedByte() != channels) return false;
-                    frame = true;
-                    remaining -= 6;
-                }
-                if (in.skipBytes(remaining) != remaining) return false;
-            }
-        } catch (EOFException truncated) { return false; }
-        return false;
-    }
-
-    /** Pack confirmed black/white pixels exactly, without thresholding gray antialiased text. */
-    private static boolean packMono(Raster image, File output) throws IOException {
-        byte[] row = new byte[(image.width+7)/8];
-        try (OutputStream zip = new DeflaterOutputStream(new BufferedOutputStream(new FileOutputStream(output)))) {
-            for (int y = 0; y < image.height; y++) {
+    private static boolean writeBilevel(Raster raster, File temp) throws IOException {
+        byte[] row = new byte[(raster.width + 7) / 8];
+        try (OutputStream zip = new DeflaterOutputStream(new BufferedOutputStream(new FileOutputStream(temp)))) {
+            for (int y = 0; y < raster.height; y++) {
+                check(null, 0, 1);
                 Arrays.fill(row, (byte)0);
-                for (int x = 0; x < image.width; x++) {
-                    int rgb = image.pixels[y*image.width+x] & 0xffffff;
+                for (int x = 0; x < raster.width; x++) {
+                    int rgb = raster.pixels[y*raster.width+x] & 0xffffff;
                     if (rgb == 0xffffff) row[x/8] |= 128 >> (x%8);
                     else if (rgb != 0) return false;
                 }
                 zip.write(row);
-                check(null,0,1);
             }
         }
         return true;
     }
 
-    private static COSStream optimizeImage(PDDocument doc, COSStream src, double pitch, Level level,
-                                           JpegCodec codec, File candidate) throws IOException {
-        int w=src.getInt("Width"), h=src.getInt("Height");
-        if (w<1 || h<1 || Math.max(w,h)>32768 || (long)w*h>100_000_000L || src.getLength()<4096) return src;
-        boolean jpeg=COSName.DCT_DECODE.equals(src.getDictionaryObject("Filter"));
-        int sample=1;
-        // Reserve extra resolution for fine print until we have classified the image.
-        double upper=Math.min(1, pitch * Math.max(level.dpi, Math.min(300, level.dpi*1.3)));
-        while (sample<=64 && 2*sample*upper<=1) sample*=2;
-        if (!jpeg && sample > 1) {
-            // A small unprofiled lossless image may be a diagram. Keep its original
-            // sample grid for classification, or preserve the encoded stream intact.
-            if (src.getLength() < (long) w*h/12) return src;
+    private static COSBase singleFilter(COSStream image) {
+        COSBase filter = image.getFilters();
+        if (filter instanceof COSArray && ((COSArray)filter).size() == 1)
+            return ((COSArray)filter).getObject(0);
+        return filter;
+    }
+
+    private static boolean identityDecode(COSStream image, int channels) {
+        COSBase value = image.getDictionaryObject(COSName.DECODE);
+        if (value == null) return true;
+        if (!(value instanceof COSArray)) return false;
+        COSArray decode = (COSArray)value;
+        if (decode.size() != channels * 2) return false;
+        for (int i = 0; i < decode.size(); i++) {
+            COSBase number = decode.getObject(i);
+            if (!(number instanceof COSNumber) || ((COSNumber)number).floatValue() != i % 2) return false;
         }
-        long pixels=(long)((w+sample-1)/sample)*((h+sample-1)/sample);
-        if (pixels > Math.min(6_000_000L, Runtime.getRuntime().maxMemory()/24)) return src;
-        int channels="DeviceGray".equals(src.getNameAsString("ColorSpace")) ? 1 : 3;
-        if (jpeg && !plainJpeg(src,channels)) return src;
-        Raster image=jpeg ? codec.decode(src,w,h,sample) : readSamples(src,w,h,channels,sample);
-        if (image==null) return src;
-        int light=0, dark=0, points=0;
-        Set<Integer> palette=new HashSet<>();
-        int step=Math.max(1,image.pixels.length/8191);
-        for (int i=0;i<image.pixels.length;i+=step) {
-            int color=image.pixels[i], r=(color>>16)&255, g=(color>>8)&255, b=color&255;
-            if (Math.min(r,Math.min(g,b))>210) light++;
-            if (Math.max(r,Math.max(g,b))<105) dark++;
-            if (palette.size()<=32) palette.add(color);
-            points++;
+        return true;
+    }
+
+    private static COSStream encodeImage(PDDocument doc, COSStream source, Placement use,
+                                         Level level, JpegCodec codec, File temp) throws IOException {
+        int width = source.getInt("Width"), height = source.getInt("Height");
+        if (width < 1 || height < 1 || width > 32768 || height > 32768 ||
+                (long)width * height < 4096) return use.skip(source, "dimensions");
+        if (use.conflictingSpaces) return use.skip(source, "color space");
+        if (source.getBoolean("ImageMask", false) || source.containsKey("SMask") ||
+                source.containsKey("Mask") || source.containsKey("Alternates") ||
+                source.getInt("SMaskInData", 0) != 0) return use.skip(source, "mask/alternate");
+        if (source.containsKey("F")) return use.skip(source, "external stream");
+
+        int targetWidth = Math.min(width, Math.max(1, (int)Math.ceil(use.widthInches * level.dpi)));
+        int targetHeight = Math.min(height, Math.max(1, (int)Math.ceil(use.heightInches * level.dpi)));
+        double scale = Math.max((double)targetWidth / width, (double)targetHeight / height);
+        int sample = 1;
+        while (sample < 128 && 2 * sample * scale <= 1) sample *= 2;
+        // Decode a finer grid when it fits so the final area average retains thin strokes.
+        long budget = Math.min(4_000_000L, Runtime.getRuntime().maxMemory() / 32);
+        while (sample > 1) {
+            int finer = sample / 2;
+            if ((long)((width+finer-1)/finer) * ((height+finer-1)/finer) > budget) break;
+            sample = finer;
         }
-        boolean monochrome = palette.size() <= 2 && sample == 1 &&
-                packMono(image, candidate);
-        int targetW = w, targetH = h;
-        if (!monochrome) {
-            // Other flat-color artwork retains its original lossless representation.
-            if (palette.size() <= 32) return src;
-            boolean paper = light > points*.55 && dark > points*.006;
-            double scale = Math.min(1, pitch * (paper ? Math.min(300,level.dpi*1.3) : level.dpi));
-            if (scale > .85) scale = 1;
-            if (jpeg && scale == 1 && src.getLength() < (long)w*h*.24) return src;
-            targetW = Math.min(image.width, Math.max(1,(int)Math.ceil(w*scale)));
-            targetH = Math.min(image.height, Math.max(1,(int)Math.ceil(h*scale)));
-            Raster result = reduce(image,targetW,targetH);
-            if (!codec.encode(result, Math.min(92,level.quality+(paper ? 5 : 0)),candidate)) return src;
+        long sampledPixels = (long)((width+sample-1)/sample) * ((height+sample-1)/sample);
+        while (sampledPixels > budget && sample < 128) {
+            sample *= 2;
+            sampledPixels = (long)((width+sample-1)/sample) * ((height+sample-1)/sample);
         }
-        if (candidate.length() == 0 || candidate.length()+128 >= src.getLength()*.98) return src;
-        COSStream replacement=doc.getDocument().createCOSStream();
-        replacement.setItem(COSName.TYPE,COSName.XOBJECT);
-        replacement.setItem(COSName.SUBTYPE,COSName.IMAGE);
-        replacement.setInt("Width",targetW);
-        replacement.setInt("Height",targetH);
-        replacement.setInt("BitsPerComponent", monochrome ? 1 : 8);
-        replacement.setName("ColorSpace", monochrome ? "DeviceGray" : "DeviceRGB");
-        replacement.setItem(COSName.FILTER, monochrome ? COSName.FLATE_DECODE : COSName.DCT_DECODE);
-        try (InputStream in=new FileInputStream(candidate); OutputStream out=replacement.createRawOutputStream()) {
-            copy(in,out,new byte[32768]);
+        if (sampledPixels > budget) return use.skip(source, "memory limit");
+
+        COSBase filter = singleFilter(source);
+        boolean jpeg = COSName.DCT_DECODE.equals(filter);
+        boolean samples = filter == null || COSName.FLATE_DECODE.equals(filter) ||
+                COSName.LZW_DECODE.equals(filter) || COSName.RUN_LENGTH_DECODE.equals(filter);
+        // JPX can carry embedded alpha. Unsupported codecs retain their original stream.
+        boolean fax = COSName.CCITTFAX_DECODE.equals(filter);
+        if (!jpeg && !samples && !fax)
+            return use.skip(source, filter instanceof COSName ? ((COSName)filter).getName() : "filter chain");
+        String space = source.getNameAsString("ColorSpace");
+        COSDictionary spaces = use.resources.getCOSDictionary(COSName.COLORSPACE);
+        if (space != null && spaces != null && spaces.getDictionaryObject(space) instanceof COSName)
+            space = spaces.getNameAsString(space);
+        boolean gray = "DeviceGray".equals(space);
+        if (spaces != null && (spaces.containsKey("DefaultRGB") || spaces.containsKey("DefaultGray")))
+            return use.skip(source, "default color space");
+        boolean plain = (gray || "DeviceRGB".equals(space)) && source.getInt("BitsPerComponent") == 8
+                && identityDecode(source, gray ? 1 : 3);
+        if (jpeg && targetWidth == width && targetHeight == height && source.getLength() <= 8192) return use.skip(source, "small JPEG");
+        Raster raster;
+        COSDictionary parameters = source.getCOSDictionary(COSName.DECODE_PARMS);
+        if (jpeg && plain && (source.getDictionaryObject("DecodeParms") == null ||
+                (parameters != null && parameters.size() == 0))) {
+            raster = codec.decode(source, width, height, sample);
+        } else if (samples && plain) {
+            raster = readSamples(source, width, height, gray ? 1 : 3, sample);
+        } else {
+            // PDFBox Android may allocate at native resolution for complex sample/color conversions.
+            if ((long)width * height > budget) return use.skip(source, "color decode memory");
+            PDImageXObject image = new PDImageXObject(new PDStream(source), new PDResources(use.resources));
+            Bitmap bitmap = image.getImage(null, sample);
+            if (bitmap == null) return use.skip(source, "decode failed");
+            try {
+                raster = new Raster(bitmap.getWidth(), bitmap.getHeight());
+                bitmap.getPixels(raster.pixels, 0, raster.width, 0, 0, raster.width, raster.height);
+                if (bitmap.hasAlpha())
+                    for (int pixel : raster.pixels) if ((pixel >>> 24) != 255) return use.skip(source, "alpha");
+            } finally { bitmap.recycle(); }
+        }
+        if (raster == null) return use.skip(source, "JPEG decode");
+        // A bilevel scan can be stored exactly at one bit per pixel. Do not
+        // introduce JPEG ringing around black lettering when this is smaller.
+        boolean bilevel = samples && plain && sample == 1 && writeBilevel(raster, temp);
+        Raster result = raster;
+        if (!bilevel) {
+            result = reduce(raster, Math.min(targetWidth, raster.width), Math.min(targetHeight, raster.height));
+            if (!codec.encode(result, level.quality, temp)) return use.skip(source, "JPEG encode");
+        }
+        if (temp.length() == 0 || temp.length() >= source.getLength()) return use.skip(source, "no size gain");
+        COSStream replacement = doc.getDocument().createCOSStream();
+        replacement.addAll(source);
+        replacement.removeItem(COSName.DECODE_PARMS);
+        replacement.removeItem(COSName.DECODE);
+        replacement.removeItem(COSName.getPDFName("DL"));
+        replacement.setName("ColorSpace", bilevel ? "DeviceGray" : "DeviceRGB");
+        replacement.setInt("BitsPerComponent", bilevel ? 1 : 8);
+        replacement.setInt("Width", result.width);
+        replacement.setInt("Height", result.height);
+        replacement.setItem(COSName.FILTER, bilevel ? COSName.FLATE_DECODE : COSName.DCT_DECODE);
+        try (InputStream input = new FileInputStream(temp); OutputStream output = replacement.createRawOutputStream()) {
+            copy(input, output, new byte[32768]);
         }
         return replacement;
     }
 
-    private static String imageKey(COSStream image) throws IOException {
-        MessageDigest hash;
-        try { hash=MessageDigest.getInstance("SHA-256"); }
+    // Include the dictionary in the identity so equal bytes with different masks,
+    // color spaces, decode parameters or tagging retain their separate meanings.
+    private static List<Object> imageKey(COSStream stream, byte[] buffer) throws IOException {
+        MessageDigest digest;
+        try { digest = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
-        try (InputStream in=image.createRawInputStream()) {
-            byte[] buffer=new byte[32768];
+        try (InputStream in = stream.createRawInputStream()) {
             int n;
-            while ((n=in.read(buffer))!=-1) {
-                hash.update(buffer,0,n);
-                check(null,0,1);
+            while ((n = in.read(buffer)) != -1) {
+                check(null, 0, 1);
+                digest.update(buffer, 0, n);
             }
         }
-        return image.getInt("Width")+":"+image.getInt("Height")+":"+image.getNameAsString("ColorSpace")+":"+
-                image.getInt("BitsPerComponent")+":"+image.getNameAsString("Filter")+":"+Arrays.toString(hash.digest());
+        Map<COSName,COSBase> dictionary = new HashMap<>();
+        for (COSName key : stream.keySet())
+            if (!COSName.LENGTH.equals(key)) dictionary.put(key, stream.getItem(key));
+        return Arrays.asList(dictionary, Arrays.toString(digest.digest()));
     }
 
-    private static final class ImagePlan {
-        final PDPage page;
-        final COSDictionary resources, images;
-        final Map<COSName,Double> uses;
-
-        ImagePlan(PDPage page, COSDictionary resources, COSDictionary images, Map<COSName,Double> uses) {
-            this.page = page;
-            this.resources = resources;
-            this.images = images;
-            this.uses = uses;
+    // Localize a pruned page dictionary. Another page can inherit the same
+    // resources and paint different names. Indirect painting contexts may also
+    // resolve names through the page, so leave those dictionaries intact.
+    private static void prunePage(PDPage page, COSDictionary resources, List<Draw> draws) {
+        COSDictionary objects = resources.getCOSDictionary(COSName.XOBJECT);
+        if (objects == null || page.getCOSObject().containsKey("Annots") || resources.containsKey("Pattern")
+                || resources.containsKey("ExtGState")) return;
+        COSDictionary fonts = resources.getCOSDictionary(COSName.FONT);
+        if (fonts != null) for (COSName name : fonts.keySet()) {
+            COSDictionary font = fonts.getCOSDictionary(name);
+            if (font == null || "Type3".equals(font.getNameAsString("Subtype"))) return;
         }
+        Set<COSName> used = new HashSet<>();
+        for (Draw draw : draws) {
+            COSDictionary object = objects.getCOSDictionary(draw.name);
+            if (object == null || !"Image".equals(object.getNameAsString("Subtype"))) return;
+            used.add(draw.name);
+        }
+        if (objects.size() == used.size()) return;
+        COSDictionary kept = new COSDictionary();
+        for (COSName name : used) kept.setItem(name, objects.getItem(name));
+        COSDictionary local = new COSDictionary(resources);
+        local.setItem(COSName.XOBJECT, kept);
+        page.setResources(new PDResources(local));
     }
 
-    private static void optimizePages(PDDocument doc, Level level, JpegCodec codec, File temp, Progress progress)
-            throws IOException {
-        List<ImagePlan> plans = new ArrayList<>();
-        Map<COSStream,Double> largestUse = new IdentityHashMap<>();
-        int index = 0, entries = 0;
+    private static void compressImages(PDDocument doc, Level level, JpegCodec codec, File temp,
+                                       Progress progress, CompressionResult report) throws IOException {
+        ImageSurvey survey = new ImageSurvey(report);
+        int pageNumber = 0;
         for (PDPage page : doc.getPages()) {
-            check(progress,index++,doc.getNumberOfPages());
+            check(progress, pageNumber++, doc.getNumberOfPages());
             PDResources resources = page.getResources();
+            double unit = page.getUserUnit() / 72d;
+            List<Draw> placements = draws(page.getContents(), report);
+            if (placements == null) {
+                report.partial = true;
+                break;
+            }
             if (resources == null) continue;
-            COSDictionary images = resources.getCOSObject().getCOSDictionary(COSName.XOBJECT);
-            if (images == null) continue;
-            Map<COSName,Double> uses = placement(page,images);
-            if (uses.isEmpty()) continue;
-            entries += uses.size();
-            if (entries > 100_000) return; // Keep the lossless pass for exceptionally complex files.
-            plans.add(new ImagePlan(page,resources.getCOSObject(),images,uses));
-            for (Map.Entry<COSName,Double> use : uses.entrySet()) {
-                COSBase object = images.getDictionaryObject(use.getKey());
-                if (!(object instanceof COSStream) || !simpleImage((COSStream)object)) continue;
-                COSStream image = (COSStream)object;
-                largestUse.put(image,Math.max(use.getValue(),largestUse.getOrDefault(image,0d)));
+            prunePage(page, resources.getCOSObject(), placements);
+            if (!survey.visit(placements, page.getResources().getCOSObject(), new double[]{unit, 0, 0, unit})) {
+                report.partial = true;
+                break;
             }
         }
+        if (report.partial) {
+            report.skip("survey limit", survey.images.size());
+            return;
+        }
+        Map<List<Object>,COSStream> unique = new HashMap<>();
+        byte[] buffer = new byte[32768];
+        int done = 0;
+        for (Map.Entry<COSStream,Placement> entry : survey.images.entrySet()) {
+            check(progress, done++, survey.images.size());
+            COSStream original = entry.getKey();
+            Placement use = entry.getValue();
+            COSStream best;
+            try {
+                best = encodeImage(doc, original, use, level, codec, temp);
+            } catch (InterruptedIOException cancelled) {
+                throw cancelled;
+            } catch (IOException | RuntimeException unsupported) {
+                best = use.skip(original, "codec error");
+            }
+            COSStream duplicate = unique.putIfAbsent(imageKey(best, buffer), best);
+            if (duplicate != null) best = duplicate;
+            if (best == original) {
+                report.skip(use.skipReason, 1);
+                continue;
+            }
+            report.replaced++;
+            for (Map.Entry<COSDictionary,Set<COSName>> names : use.references.entrySet())
+                for (COSName name : names.getValue()) names.getKey().setItem(name, best);
+        }
+    }
 
-        // Encode each shared original once for its largest known placement. Install
-        // substitutions only in analyzed page resources; other contexts keep their originals.
-        Map<COSStream,COSStream> substitutions = new IdentityHashMap<>();
-        Map<String,COSStream> unique = new HashMap<>();
-        index = 0;
-        for (Map.Entry<COSStream,Double> use : largestUse.entrySet()) {
-            check(progress,index++,largestUse.size());
-            COSStream source = use.getKey();
-            COSStream best = optimizeImage(doc,source,use.getValue(),level,codec,temp);
-            COSStream equivalent = unique.putIfAbsent(imageKey(best),best);
-            substitutions.put(source,equivalent == null ? best : equivalent);
-        }
-        for (ImagePlan plan : plans) {
-            COSDictionary replacements = null;
-            for (COSName name : plan.uses.keySet()) {
-                COSBase source = plan.images.getDictionaryObject(name);
-                COSStream best = substitutions.get(source);
-                if (best != null && best != source) {
-                    if (replacements == null) replacements = new COSDictionary(plan.images);
-                    replacements.setItem(name,best);
-                }
+    private static void compressStreams(PDDocument doc, File temp, Progress progress) throws IOException {
+        byte[] buffer = new byte[32768];
+        List<COSObject> objects = doc.getDocument().getObjects();
+        int done = 0;
+        for (COSObject object : objects) {
+            check(progress, done++, objects.size());
+            if (!(object.getObject() instanceof COSStream)) continue;
+            COSStream stream = (COSStream)object.getObject();
+            if (stream.getFilters() != null || stream.containsKey("F") || stream.containsKey("DecodeParms")
+                    || stream.getLength() < 64 || "Metadata".equals(stream.getNameAsString("Type"))) continue;
+            Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
+            try (InputStream in = stream.createRawInputStream();
+                 OutputStream raw = new FileOutputStream(temp);
+                 OutputStream zip = new DeflaterOutputStream(raw, deflater, buffer.length)) {
+                copy(in, zip, buffer);
+            } finally { deflater.end(); }
+            if (temp.length() + 24 >= stream.getLength()) continue;
+            try (InputStream in = new FileInputStream(temp); OutputStream out = stream.createRawOutputStream()) {
+                copy(in, out, buffer);
             }
-            if (replacements != null) {
-                COSDictionary local = new COSDictionary(plan.resources);
-                local.setItem(COSName.XOBJECT,replacements);
-                plan.page.setResources(new PDResources(local));
-            }
+            stream.setItem(COSName.FILTER, COSName.FLATE_DECODE);
         }
     }
 
     public static void compress(File source, File out, Progress progress) throws IOException {
-        compress(source, out, Level.MEDIUM, progress);
+        compress(source, out, Level.MEDIUM, progress, ANDROID_JPEG);
     }
 
     public static void compress(File source, File out, Level level, Progress progress) throws IOException {
@@ -702,59 +854,157 @@ public final class PdfEngine {
     }
 
     static void compress(File source, File out, Level level, Progress progress, JpegCodec codec) throws IOException {
+        writeCandidate(source, out, level, progress, codec, null);
+        // File-producing callers expect a valid PDF even when the original wins.
+        if (out.length() >= source.length()) {
+            try (InputStream in = new FileInputStream(source); OutputStream copy = new FileOutputStream(out)) {
+                copy(in, copy, new byte[32768]);
+            } catch (IOException failure) {
+                out.delete();
+                throw failure;
+            }
+        }
+    }
+
+    interface PageJpeg {
+        void render(File source, int page, int width, int height, int quality, File jpeg) throws IOException;
+    }
+
+    static final class CompressionResult {
+        final File output;
+        int replaced, skipped, textPages = -1;
+        boolean partial;
+        String fallback = "";
+        final Map<String,Integer> reasons = new TreeMap<>();
+        CompressionResult(File output) { this.output = output; }
+        void skip(String reason, int count) {
+            if (count == 0) return;
+            skipped += count;
+            reasons.merge(reason, count, Integer::sum);
+        }
+        String diagnostics() {
+            List<String> keys = new ArrayList<>(reasons.keySet());
+            keys.sort((a,b) -> Integer.compare(reasons.get(b), reasons.get(a)));
+            List<String> top = new ArrayList<>();
+            for (String key : keys.subList(0, Math.min(2, keys.size()))) top.add(key + " " + reasons.get(key));
+            return "Images found " + (replaced + skipped) + (partial ? "+ (partial survey)" : "")
+                    + " · replaced " + replaced + " · skipped " + skipped
+                    + (top.isEmpty() ? "" : " (" + String.join(", ", top) + ")")
+                    + " · text pages " + (textPages < 0 ? "unknown" : textPages) + fallback;
+        }
+    }
+
+    static CompressionResult writeCandidate(File source, File out, Level level, Progress progress, PageJpeg render)
+            throws IOException {
+        return writeCandidate(source, out, level, progress, ANDROID_JPEG, render);
+    }
+
+    private static CompressionResult writeCandidate(File source, File out, Level level, Progress progress,
+                                                     JpegCodec codec, PageJpeg render) throws IOException {
+        CompressionResult report = new CompressionResult(out);
         destination(out, source);
-        boolean success = false;
-        File temp = File.createTempFile("deflate-", ".tmp", out.getAbsoluteFile().getParentFile());
+        File temp = File.createTempFile("compress-", ".tmp", out.getAbsoluteFile().getParentFile());
+        boolean complete = false;
         try {
-            List<float[]> geometry = new ArrayList<>();
+            List<float[]> pages = new ArrayList<>();
             try (PDDocument doc = open(source)) {
                 checkEditable(doc, false);
-                for (PDPage page : doc.getPages()) geometry.add(geometry(page));
-                optimizePages(doc,level,codec,temp,progress);
-                List<COSObject> objects = doc.getDocument().getObjects();
-                byte[] buf = new byte[32768];
-                for (int i = 0; i < objects.size(); i++) {
-                    check(progress, i, objects.size());
-                    COSBase object = objects.get(i).getObject();
-                    if (!(object instanceof COSStream)) continue;
-                    COSStream stream = (COSStream)object;
-                    if (stream.containsKey("Filter") || stream.containsKey("F") || stream.containsKey("DecodeParms") ||
-                        stream.getLength() < 128 || "Metadata".equals(stream.getNameAsString("Type"))) continue;
-                    Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION);
-                    try (InputStream in = stream.createRawInputStream();
-                         OutputStream raw = new FileOutputStream(temp);
-                         OutputStream zip = new DeflaterOutputStream(raw, deflater, buf.length)) {
-                        copy(in, zip, buf);
-                    } finally { deflater.end(); }
-                    if (temp.length() + 32 >= stream.getLength()) continue;
-                    try (InputStream in = new FileInputStream(temp); OutputStream raw = stream.createRawOutputStream()) {
-                        copy(in, raw, buf);
+                for (PDPage page : doc.getPages()) pages.add(geometry(page));
+                if (render != null) {
+                    try {
+                        report.textPages = textPages(doc, progress);
+                    } catch (InterruptedIOException cancelled) {
+                        throw cancelled;
+                    } catch (IOException | RuntimeException unreadableText) {
+                        report.textPages = -1;
                     }
-                    stream.setItem(COSName.FILTER, COSName.FLATE_DECODE);
                 }
+                compressImages(doc, level, codec, temp, progress, report);
+                compressStreams(doc, temp, progress);
+                // A full save walks reachable objects from the trailer. This version
+                // of PDFBox Android has no object-stream packing option.
                 doc.save(out);
             }
-            if (out.length() >= source.length()) {
-                try (InputStream in = new FileInputStream(source); OutputStream raw = new FileOutputStream(out)) {
-                    copy(in, raw, new byte[32768]);
-                }
-            }
-            try (PDDocument verified = open(out)) {
-                if (verified.getNumberOfPages() != geometry.size()) throw new IOException("Page count changed.");
+            // A larger candidate is discarded. Only a deliverable needs reopening.
+            if (out.length() < source.length()) try (PDDocument verified = open(out)) {
                 int index = 0;
                 for (PDPage page : verified.getPages()) {
-                    if (index >= geometry.size() || !Arrays.equals(geometry.get(index++), geometry(page)))
-                        throw new IOException("Could not verify the compressed page geometry.");
+                    if (index >= pages.size() || !Arrays.equals(pages.get(index++), geometry(page)))
+                        throw new IOException("Compressed page geometry changed.");
                 }
-                if (index != geometry.size()) throw new IOException("Incomplete page tree.");
+                if (index != pages.size()) throw new IOException("Compressed page count changed.");
             }
+            if (render != null && report.textPages == 0 && out.length() * 10 > source.length() * 9)
+                tryPageImages(source, out, pages, level, render, temp, progress, report);
             check(progress, 1, 1);
-            success = true;
+            complete = true;
+            return report;
         } catch (RuntimeException | StackOverflowError e) {
             throw new IOException("The PDF structure is damaged or too complex.", e);
         } finally {
             temp.delete();
-            if (!success) out.delete();
+            if (!complete) out.delete();
+        }
+    }
+
+    private static int textPages(PDDocument doc, Progress progress) throws IOException {
+        class Counter extends PDFTextStripper {
+            int count;
+            boolean text;
+            Counter() throws IOException { super(); }
+            @Override public void processPage(PDPage page) throws IOException {
+                check(progress, getCurrentPageNo(), doc.getNumberOfPages());
+                text = false;
+                super.processPage(page);
+                if (text) count++;
+            }
+            @Override protected void processTextPosition(TextPosition position) {
+                String value = position.getUnicode();
+                if (!text && value != null && !value.trim().isEmpty()) text = true;
+            }
+            @Override protected void operatorException(Operator op, List<COSBase> args, IOException error)
+                    throws IOException { throw error; }
+        }
+        Counter counter = new Counter();
+        counter.writeText(doc, new StringWriter());
+        return counter.count;
+    }
+
+    private static void tryPageImages(File source, File normal, List<float[]> pages, Level level, PageJpeg render,
+                                      File jpeg, Progress progress, CompressionResult report) throws IOException {
+        File candidate = File.createTempFile("scan-", ".pdf", normal.getAbsoluteFile().getParentFile());
+        try {
+            try (PDDocument rebuilt = new PDDocument(scratch(candidate))) {
+                for (int i = 0; i < pages.size(); i++) {
+                    check(progress, i, pages.size());
+                    float[] box = pages.get(i);
+                    float w = (box[6] - box[4]) * box[9], h = (box[7] - box[5]) * box[9];
+                    if ((int)box[8] % 180 != 0) { float swap = w; w = h; h = swap; }
+                    int width = (int)Math.ceil(w * level.dpi / 72d), height = (int)Math.ceil(h * level.dpi / 72d);
+                    if (width <= 0 || height <= 0) throw new IOException("Invalid page dimensions.");
+                    render.render(source, i, width, height, level.quality, jpeg);
+                    PDPage page = new PDPage(new PDRectangle(w, h));
+                    rebuilt.addPage(page);
+                    try (InputStream in = new BufferedInputStream(new FileInputStream(jpeg));
+                         PDPageContentStream content = new PDPageContentStream(rebuilt, page)) {
+                        PDImageXObject image = new PDImageXObject(rebuilt, in, COSName.DCT_DECODE,
+                                width, height, 8, PDDeviceRGB.INSTANCE);
+                        content.drawImage(image, 0, 0, w, h);
+                    }
+                }
+                rebuilt.save(candidate);
+            }
+            if (candidate.length() < Math.min(source.length(), normal.length()) && count(candidate) == pages.size()) {
+                java.nio.file.Files.move(candidate.toPath(), normal.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                report.fallback = " · page JPEG used";
+            } else report.fallback = " · page JPEG no gain";
+        } catch (InterruptedIOException cancelled) {
+            throw cancelled;
+        } catch (IOException | RuntimeException unavailable) {
+            report.fallback = " · page JPEG unavailable";
+        } finally {
+            candidate.delete();
         }
     }
 

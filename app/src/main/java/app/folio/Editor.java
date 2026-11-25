@@ -577,7 +577,7 @@ final class Editor {
                                 (done, total) -> h.progress(0, 0));
                         file = page;
                     }
-                    int count = wantImages ? 1 : PdfEngine.count(file);
+                    int count = wantImages ? 1 : PdfEngine.count(file, is("merge") ? in.name : null);
                     int rows = is("organize") ? count : 1;
                     if (count < 1 || count > LIMIT || rows > remaining - incoming.size())
                         throw new IOException("Choose a smaller batch. The editor supports up to 10,000 pages per document and 10,000 list entries.");
@@ -647,25 +647,29 @@ final class Editor {
         } else if (is("compress")) {
             h.work("Checking compression", () -> {
                 File out = h.temp(".pdf");
-                PdfEngine.compress(source.file, out, PdfEngine.Level.valueOf(compression.toUpperCase(Locale.ROOT)), h::progress); return out;
+                return PdfEngine.writeCandidate(source.file, out, PdfEngine.Level.valueOf(compression.toUpperCase(Locale.ROOT)),
+                        h::progress, previews::renderJpeg);
             }, out -> compressionResult(source, out));
         } else splitOptions();
     }
     private static String base(String name) {
         return name.toLowerCase(Locale.ROOT).endsWith(".pdf") ? name.substring(0, name.length() - 4) : name;
     }
-    private void compressionResult(Item source, File output) {
+    private void compressionResult(Item source, PdfEngine.CompressionResult result) {
+        File output = result.output;
         long before = source.file.length(), after = output.length();
+        String sizes = String.format(Locale.getDefault(), "Original  %,d bytes\nCompressed  %,d bytes", before, after);
         if (after >= before) {
             output.delete();
-            new PageSheet(h).title("Already compact").message(
-                    "Original and result: " + bytes(before) + ". Saved 0 B (0%).")
-                    .positive("Done", null).show(); return;
+            new PageSheet(h).title("Already optimized, nothing to save")
+                    .message(sizes + "\nOriginal kept · 0% saved\n" + result.diagnostics())
+                    .positive("Done", null).show();
+            return;
         }
+        double percent = 100d * (before - after) / before;
+        String savings = percent < 0.1 ? "<0.1% saved" : String.format(Locale.getDefault(), "%.1f%% saved", percent);
         new PageSheet(h).title("Save " + bytes(before - after))
-                .message(bytes(before) + " → " + bytes(after) + "\n" +
-                        (100d * (before-after)/before < .1 ? "<0.1% smaller" :
-                                String.format(Locale.getDefault(), "%.1f%% smaller", 100d * (before-after)/before)))
+                .message(sizes + "\n" + savings + "\n" + result.diagnostics())
                 .positive("Save PDF", (d,w) -> save(output, base(source.name) + "-compact.pdf", true))
                 .negative("Cancel", (d,w) -> output.delete()).onCancel(d -> output.delete()).show();
     }
@@ -675,10 +679,13 @@ final class Editor {
             if (onlySelected && !selected.contains(item)) continue;
             int n = is("organize") ? 1 : item.count;
             if (n > LIMIT - plan.size()) { h.error("Export up to 10,000 pages at a time."); return; }
-            for (int i = 0; i < n; i++) plan.add(item.pageRef(is("organize") ? item.page : i));
+            for (int i = 0; i < n; i++) plan.add(is("merge") ? new PdfEngine.Page(item.file, i, item.rotation, item.name) : item.pageRef(item.page));
         }
         h.work("Writing " + pages(plan.size()), () -> assemble(plan),
-                out -> save(out, onlySelected ? "Extracted.pdf" : is("merge") ? "Merged.pdf" : "Organized.pdf", !onlySelected));
+                out -> {
+                    if (is("merge")) h.save(out, "Merged.pdf", h::home);
+                    else save(out, onlySelected ? "Extracted.pdf" : "Organized.pdf", !onlySelected);
+                });
     }
     private void save(File file, String name, boolean clearsDirty) {
         h.save(file, name, () -> { if (clearsDirty) dirty = false; });

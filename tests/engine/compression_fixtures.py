@@ -43,6 +43,8 @@ def generate():
                 doc.update_object(info, f"<< /Type /XObject /Subtype /Image /Width {image.width} /Height {image.height} /BitsPerComponent 8 /ColorSpace /DeviceRGB >>")
                 doc.update_stream(info,raw,compress=0)
                 doc.xref_set_key(info,"Filter","/FlateDecode" if name in ("mono","duplicate") else "/DCTDecode")
+                if name == "photo":
+                    doc.xref_set_key(info, "Decode", "[0 1 0 1 0 1]")
                 res = int(doc.xref_get_key(page.xref,"Resources")[1].split()[0])
                 doc.xref_set_key(res,"XObject",f"<< /Pic {info} 0 R >>")
                 ops = b"q 360 0 0 480 0 0 cm /Pic Do Q\n"

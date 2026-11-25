@@ -284,7 +284,7 @@ public final class MainActivity extends Activity {
                             out.write(buffer,0,n); sinceCheck+=n;
                         }
                     }
-                    if (f.length()==0) throw new IOException("The selected file is empty.");
+                    if (f.length()==0) throw new IOException("The selected file is empty — " + name);
                     staged.add(new Input(f,name)); progress(i+1,uris.size());
                 }
                 complete=true; return staged;
