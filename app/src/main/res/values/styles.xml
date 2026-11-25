@@ -13,6 +13,9 @@
         <item name="android:windowBackground">#171B19</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <style name="FolioAmoled" parent="FolioDark">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
     <!-- Applied over the activity theme so forced Light/Dark and AMOLED inputs
          keep their foreground colors regardless of the system night setting. -->
     <style name="FolioSheet" parent="">

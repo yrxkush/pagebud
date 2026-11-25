@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
         black = theme == 3;
         dark = black || theme == 2 || (theme == 0 &&
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
-        setTheme(dark ? R.style.FolioDark : R.style.FolioLight);
+        setTheme(black ? R.style.FolioAmoled : dark ? R.style.FolioDark : R.style.FolioLight);
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
         sourceUris.clear();
         // Queue cleanup before the next job, away from the UI thread.
         if (session != null) io.execute(session::clear);
+        LinearLayout home = new LinearLayout(this); home.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false);
         FrameLayout container = new FrameLayout(this);
         scroll.addView(container);
@@ -162,7 +163,6 @@ public class MainActivity extends Activity {
         page.addView(title);
         space(page,16);
         String[][] entries={
-            {"scan","Scan Document","Capture, crop and save paper pages"},
             {"merge","Merge PDF","Combine documents in your chosen order"},
             {"image","Image to PDF","Turn photos and scans into a document"},
             {"organize","Organize pages","Reorder, rotate, insert or remove pages"},
@@ -173,24 +173,42 @@ public class MainActivity extends Activity {
         for(int i=0;i<entries.length;i++) {
             String[] e=entries[i];
             LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(72));
-            row.setPadding(dp(16),dp(12),dp(12),dp(12)); row.setBackground(ui.surface(surface(),24,true));
+            row.setPadding(dp(12),dp(12),dp(12),dp(12)); row.setBackground(ui.surface(surface(),20,false));
             FrameLayout tile = new FrameLayout(this);
-            tile.setBackground(ui.shape(ui.alpha(accent(),32),-1,0));
             tile.addView(new Mark(this,e[0],accent()),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
-            row.addView(tile,sized(44,44));
+            row.addView(tile,sized(32,32));
             LinearLayout copy = new LinearLayout(this); copy.setOrientation(LinearLayout.VERTICAL);
             copy.addView(label(e[1],18,ink(),"sans-serif-medium")); space(copy,3);
             copy.addView(label(e[2],14,muted(),"sans-serif"));
             LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1); copyParams.leftMargin=dp(12); copyParams.rightMargin=dp(8); row.addView(copy,copyParams);
             row.addView(new Mark(this,"chevron",muted()),sized(16,16)); row.setFocusable(true);
             row.setContentDescription(e[1]+". "+e[2]); row.setOnClickListener(v->{
-                if(e[0].equals("scan")) startActivity(new Intent(this,ScannerActivity.class));
-                else if(e[0].equals("viewer")) pick(false,false,this::openViewer);
+                if(e[0].equals("viewer")) pick(false,false,this::openViewer);
                 else { editor=new Editor(this,e[0]); editor.show(); }
             });
             page.addView(row); space(page,8);
         }
-        screen(scroll);
+        home.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        // Keep the primary action within thumb reach while the tools scroll independently.
+        FrameLayout dock = new FrameLayout(this);
+        LinearLayout footer = ui.column(620,true);
+        LinearLayout scan = new LinearLayout(this) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        scan.setGravity(Gravity.CENTER); scan.setMinimumHeight(dp(56));
+        scan.setPadding(dp(20),dp(12),dp(20),dp(12));
+        scan.setBackground(ui.surface(accent(),-1,false));
+        scan.addView(new Mark(this,"scan",paper()),sized(22,22));
+        TextView scanLabel = label("Scan Document",16,paper(),"sans-serif-medium");
+        scanLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams scanText = sized(-2,-2); scanText.leftMargin=dp(10);
+        scan.addView(scanLabel,scanText);
+        scan.setFocusable(true); scan.setContentDescription("Scan Document");
+        scan.setOnClickListener(v->startActivity(new Intent(this,ScannerActivity.class)));
+        footer.addView(scan,sized(-1,-2));
+        dock.addView(footer,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
+        home.addView(dock,sized(-1,-2));
+        screen(home);
     }
 
     private void appearance() {

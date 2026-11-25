@@ -56,8 +56,16 @@ final class Mark extends View {
                 line(c,8,12,16,12); break;
             case "zoom": c.drawCircle(10,10,6,pen); line(c,15,15,20,20); line(c,7.5f,10,12.5f,10);
                 line(c,10,7.5f,10,12.5f); break;
-            case "scan": c.drawRoundRect(8,7,16,17,1,1,pen);
-                // Draw the framing corners around the sheet.
+            case "shutter":
+                pen.setStrokeWidth(1f); c.drawCircle(12,12,10,pen);
+                pen.setStyle(Paint.Style.FILL); c.drawCircle(12,12,7.5f,pen); break;
+            case "flash": line(c,13,2,5,13,11,13,10,22,19,10,13,10,13,2); break;
+            case "batch":
+                c.drawRoundRect(7,7,20,21,2,2,pen); line(c,16,3,4,3,4,17); break;
+            case "scan":
+                line(c,4,8,4,4,8,4); line(c,16,4,20,4,20,8);
+                line(c,20,16,20,20,16,20); line(c,8,20,4,20,4,16);
+                line(c,8,12,16,12); break;
             case "expand": line(c,4,9,4,4,9,4); line(c,15,4,20,4,20,9);
                 line(c,20,15,20,20,15,20); line(c,9,20,4,20,4,15); break;
             case "collapse": line(c,4,9,9,9,9,4); line(c,15,4,15,9,20,9);

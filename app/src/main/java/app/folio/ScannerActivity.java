@@ -61,6 +61,7 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
     private PreviewView preview;
     private FrameLayout scene;
     private LinearLayout layout;
+    private LinearLayout pageButton;
     private TextView status;
     private Bitmap displayed;
     private File staged;
@@ -151,14 +152,31 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
         }
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setBackgroundColor(paper());
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(ui.action("back", "Back", false, this::onBackPressed), dp(48), dp(48));
+        top.setPadding(dp(12), dp(8), dp(12), dp(8));
+        top.addView(utility(live ? "clear" : "back", "Back", this::onBackPressed), dp(48), dp(48));
         status = ui.text(title, 17, ink(), true);
+        status.setPadding(dp(12), 0, dp(8), 0);
         top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        if (live) {
+            top.addView(utility("flash", "Flashlight", camera::torch), dp(48), dp(48));
+            if (replace < 0) {
+                LinearLayout mode = utility("batch", batch ? "Batch on" : "Batch off", () -> {});
+                updateBatch(mode);
+                mode.setOnClickListener(v -> {
+                    batch = !batch;
+                    updateBatch(mode);
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
+                lp.setMarginStart(dp(8));
+                top.addView(mode, lp);
+            }
+        }
         layout.addView(top, -1, -2);
         scene = new FrameLayout(this);
-        scene.setBackgroundColor(surface());
+        scene.setBackgroundColor(live ? paper() : surface());
         layout.addView(scene, new LinearLayout.LayoutParams(-1, 0, 1));
         screen(layout);
     }
@@ -168,94 +186,134 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
         visible = null;
         live = true;
         cropping = false;
-        layout(replace >= 0 ? "Retake page " + (replace + 1) : "Scan Document");
+        layout(replace >= 0 ? "Retake · " + (replace + 1) : "Scan");
         preview = new PreviewView(this);
         preview.setImplementationMode(PreviewView.ImplementationMode.PERFORMANCE);
         scene.addView(preview);
         overlay = new ScanOverlay(this, false);
         scene.addView(overlay);
-        LinearLayout options = row();
-        Button toggle = ui.button(auto ? "Auto capture on" : "Auto capture off", false, () -> {});
-        toggle.setOnClickListener(
-                v -> {
-                    auto = !auto;
-                    toggle.setText(auto ? "Auto capture on" : "Auto capture off");
-                });
-        options.addView(toggle);
-        options.addView(ui.button("Flashlight", false, camera::torch));
-        if (replace < 0) {
-            Button mode = ui.button(batch ? "Batch on" : "Batch off", false, () -> {});
-            mode.setOnClickListener(
-                    v -> {
-                        batch = !batch;
-                        mode.setText(batch ? "Batch on" : "Batch off");
-                    });
-            options.addView(mode);
-        }
-        GlassBar bar = bar();
-        action(
-                bar,
-                "image",
-                "Gallery",
-                () -> {
-                    pick(
-                            true,
-                            replace < 0,
-                            values -> {
-                                List<File> files = new ArrayList<>();
-                                for (Input input : values) files.add(input.file);
-                                add(files, false);
-                            });
-                });
-        action(
-                bar,
-                "scan",
-                "Capture",
-                () -> {
-                    if (checkSelfPermission(Manifest.permission.CAMERA)
-                            != PackageManager.PERMISSION_GRANTED) {
-                        if (denied
-                                && !shouldShowRequestPermissionRationale(
-                                        Manifest.permission.CAMERA)) {
-                            new PageSheet(this)
-                                    .title("Camera access is off")
-                                    .message(
-                                            "Enable Camera in app settings or import a page from"
-                                                + " Gallery.")
-                                    .negative("Close", null)
-                                    .positive(
-                                            "Settings",
-                                            (d, w) -> {
-                                                returningFromSettings = true;
-                                                startActivity(
-                                                        new android.content.Intent(
-                                                                android.provider.Settings
-                                                                        .ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                                android.net.Uri.parse(
-                                                                        "package:"
-                                                                                + getPackageName())));
-                                            })
-                                    .show();
-                        } else {
-                            askPermission = true;
-                            openCamera();
-                        }
-                    } else if (camera.ready()) camera.take();
-                    else openCamera();
-                });
-        action(
-                bar,
-                "overview",
-                "Pages",
-                () -> {
-                    if (pages.isEmpty()) {
-                        cameraStatus("Capture or import a page first");
-                        return;
-                    }
-                    replace = -1;
-                    review();
-                });
+        status = ui.text("Frame the page", 14, ink(), false);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(dp(16), dp(10), dp(16), dp(10));
+        status.setBackground(ui.shape(paper(), -1, 0));
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams hint = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hint.setMargins(dp(16), dp(8), dp(16), dp(16));
+        scene.addView(status, hint);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setGravity(Gravity.CENTER_HORIZONTAL);
+        controls.setPadding(dp(16), dp(8), dp(16), dp(8));
+        Button captureMode = ui.button("Auto", false, () -> {});
+        captureMode.setMinWidth(dp(112));
+        captureMode.setMinimumWidth(dp(112));
+        updateCaptureMode(captureMode);
+        captureMode.setOnClickListener(v -> {
+            auto = !auto;
+            updateCaptureMode(captureMode);
+        });
+        controls.addView(captureMode, new LinearLayout.LayoutParams(-2, -2));
+
+        LinearLayout shutterRow = new LinearLayout(this);
+        shutterRow.setGravity(Gravity.CENTER_VERTICAL);
+        shutterRow.setPadding(0, dp(8), 0, 0);
+        shutterRow.addView(ui.action("image", "Gallery", true, this::gallery),
+                new LinearLayout.LayoutParams(0, dp(80), 1));
+        FrameLayout shutter = new FrameLayout(this) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        shutter.setBackground(ui.surface(android.graphics.Color.TRANSPARENT, -1, false));
+        shutter.setFocusable(true);
+        shutter.setContentDescription("Capture");
+        shutter.setTooltipText("Capture");
+        shutter.addView(new Mark(this, "shutter", accent()),
+                new FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER));
+        shutter.setOnClickListener(v -> capture());
+        shutterRow.addView(shutter, dp(80), dp(80));
+        pageButton = ui.action("overview", "Pages", true, () -> {
+            if (pages.isEmpty()) {
+                cameraStatus("Capture or import a page first");
+                return;
+            }
+            replace = -1;
+            review();
+        });
+        updatePages();
+        shutterRow.addView(pageButton, new LinearLayout.LayoutParams(0, dp(80), 1));
+        controls.addView(shutterRow, -1, -2);
+        layout.addView(controls, -1, -2);
         openCamera();
+    }
+
+    private LinearLayout utility(String icon, String label, Runnable run) {
+        LinearLayout control = ui.action(icon, label, false, run);
+        control.setBackground(ui.surface(surface(), -1, false));
+        return control;
+    }
+
+    private void updateBatch(LinearLayout mode) {
+        String label = batch ? "Batch on" : "Batch off";
+        mode.setContentDescription(label);
+        mode.setTooltipText(label);
+        mode.setSelected(batch);
+        mode.setBackground(ui.surface(batch ? ui.alpha(accent(), 40) : surface(), -1, false));
+    }
+
+    private void updateCaptureMode(Button button) {
+        button.setText(auto ? "Auto" : "Manual");
+        button.setSelected(auto);
+        button.setTextColor(auto ? paper() : ink());
+        button.setBackground(ui.surface(auto ? accent() : surface(), -1, false));
+        button.setContentDescription(auto ? "Auto capture on" : "Auto capture off");
+        button.setTooltipText(auto ? "Switch to manual capture" : "Switch to auto capture");
+    }
+
+    private void updatePages() {
+        if (pageButton == null) return;
+        ((TextView) pageButton.getChildAt(1)).setText(pages.isEmpty() ? "Pages" : "Pages · " + pages.size());
+        pageButton.setContentDescription(pages.isEmpty() ? "Pages" : "Pages. " + pages.size() + " scanned");
+    }
+
+    private void gallery() {
+        pick(true, replace < 0, values -> {
+            List<File> files = new ArrayList<>();
+            for (Input input : values) files.add(input.file);
+            add(files, false);
+        });
+    }
+
+    private void capture() {
+        if (checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (denied
+                    && !shouldShowRequestPermissionRationale(
+                            Manifest.permission.CAMERA)) {
+                new PageSheet(this)
+                        .title("Camera access is off")
+                        .message(
+                                "Enable Camera in app settings or import a page from"
+                                    + " Gallery.")
+                        .negative("Close", null)
+                        .positive(
+                                "Settings",
+                                (d, w) -> {
+                                    returningFromSettings = true;
+                                    startActivity(
+                                            new android.content.Intent(
+                                                    android.provider.Settings
+                                                            .ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    android.net.Uri.parse(
+                                                            "package:"
+                                                                    + getPackageName())));
+                                })
+                        .show();
+            } else {
+                askPermission = true;
+                openCamera();
+            }
+        } else if (camera.ready()) camera.take();
+        else openCamera();
     }
 
     void outline(float[] points, boolean stable) {
@@ -322,6 +380,7 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
                         index = pages.size();
                         pages.addAll(found);
                     }
+                    updatePages();
                     if (keepScanning)
                         cameraStatus(
                                 pages.size()
@@ -337,14 +396,22 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
         strip.setFillViewport(true);
         LinearLayout items = new LinearLayout(this);
         items.setGravity(Gravity.CENTER);
+        items.setPadding(dp(12), dp(8), dp(12), dp(8));
+        android.graphics.drawable.GradientDrawable gap = ui.shape(android.graphics.Color.TRANSPARENT, 0, 0);
+        gap.setSize(dp(8), 1);
+        items.setDividerDrawable(gap);
+        items.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
         strip.addView(items);
         layout.addView(strip, -1, -2);
         return items;
     }
 
-    private GlassBar bar() {
-        GlassBar bar = new GlassBar(this, 2, () -> scene);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(62));
+    private LinearLayout bar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        bar.setBackground(ui.shape(surface(), -1, 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(72));
         lp.setMargins(dp(12), dp(4), dp(12), dp(6));
         layout.addView(bar, lp);
         return bar;
@@ -387,7 +454,7 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
                                 }));
         tools.addView(filter);
         tools.addView(ui.button("Page options", false, this::pageOptions));
-        GlassBar bar = bar();
+        LinearLayout bar = bar();
         action(
                 bar,
                 "previous",
@@ -427,7 +494,7 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
         layout("Drag the corners");
         overlay = new ScanOverlay(this, true);
         scene.addView(overlay);
-        GlassBar bar = bar();
+        LinearLayout bar = bar();
         action(bar, "back", "Cancel", this::review);
         action(
                 bar,
