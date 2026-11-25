@@ -24,6 +24,23 @@ public class EngineChecks {
             reject(() -> PdfEngine.compress(file(bad),file("failed"),null));
             if (file("failed").exists()) throw new AssertionError("Failed output was retained");
         }
+        // Some providers deliver a complete page tree but no final startxref/EOF.
+        byte[] original = java.nio.file.Files.readAllBytes(file("a").toPath());
+        int trailer = new String(original, java.nio.charset.StandardCharsets.ISO_8859_1).lastIndexOf("startxref");
+        File missingEnd = file("missing-end");
+        java.nio.file.Files.write(missingEnd.toPath(), Arrays.copyOf(original, trailer));
+        reject(() -> PdfEngine.count(missingEnd));
+        if (PdfEngine.count(missingEnd, "Scan.pdf") != 2) throw new AssertionError("Merge import recovery failed");
+        PdfEngine.assemble(Arrays.asList(new PdfEngine.Page(missingEnd, 1, 0, "Scan.pdf"), page("b",0,0)),
+                file("recovered-merge"), null);
+        if (PdfEngine.count(file("recovered-merge")) != 2) throw new AssertionError("Merge recovery failed");
+        try {
+            PdfEngine.count(file("bad"), "Broken scan.pdf");
+            throw new AssertionError("Expected a damaged-file error");
+        } catch (IOException error) {
+            if (!error.getMessage().contains("Broken scan.pdf") || !error.getMessage().contains("damaged"))
+                throw new AssertionError("Missing filename or recovery explanation", error);
+        }
         List<PdfEngine.Page> pages = Arrays.asList(page("a",1,90),page("b",0,0),page("a",0,0),page("a",1,270));
         PdfEngine.assemble(pages,file("assembled"),null);
         reject(() -> PdfEngine.assemble(pages,file("a"),null));

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 public final class RenderService extends Service {
     static final String PROTOCOL = "app.folio.preview.v1";
     static final int REQUEST = IBinder.FIRST_CALL_TRANSACTION;
+    static final int PAGE_JPEG = REQUEST + 1;
     static final int MAX_WIDTH = 2304;
     private PdfRenderer document;
     private String documentToken;
@@ -30,7 +31,7 @@ public final class RenderService extends Service {
     private final Binder endpoint = new Binder() {
         @Override protected boolean onTransact(int code, Parcel request, Parcel reply, int flags)
                 throws android.os.RemoteException {
-            if (code != REQUEST) return super.onTransact(code, request, reply, flags);
+            if (code != REQUEST && code != PAGE_JPEG) return super.onTransact(code, request, reply, flags);
             request.enforceInterface(PROTOCOL);
             synchronized (RenderService.this) {
                 // An unresponsive native parser cannot be interrupted safely in place.
@@ -42,7 +43,14 @@ public final class RenderService extends Service {
                     int width = request.readInt();
                     ParcelFileDescriptor input = ParcelFileDescriptor.CREATOR.createFromParcel(request);
                     load(token, input);
-                    if (index == -1) {
+                    if (code == PAGE_JPEG) {
+                        int height = request.readInt(), quality = request.readInt();
+                        try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(
+                                ParcelFileDescriptor.CREATOR.createFromParcel(request))) {
+                            renderJpeg(index, width, height, quality, out);
+                        }
+                        reply.writeInt(0);
+                    } else if (index == -1) {
                         reply.writeInt(0);
                         reply.writeInt(document.getPageCount());
                     } else {
@@ -69,6 +77,23 @@ public final class RenderService extends Service {
             documentToken = token;
         } finally {
             if (input != null) input.close();
+        }
+    }
+
+    private void renderJpeg(int index, int width, int height, int quality, java.io.OutputStream out) throws IOException {
+        long pixelLimit = Math.min(12_000_000L, Runtime.getRuntime().maxMemory() / 16);
+        if (width < 1 || height < 1 || (long)width * height > pixelLimit)
+            throw new IOException("Page exceeds the render memory budget.");
+        try (PdfRenderer.Page page = document.openPage(index)) {
+            Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            try {
+                bitmap.eraseColor(Color.WHITE);
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out))
+                    throw new IOException("Could not encode page.");
+            } finally {
+                bitmap.recycle();
+            }
         }
     }
 
