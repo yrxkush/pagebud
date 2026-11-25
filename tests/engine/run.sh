@@ -31,7 +31,11 @@ JAVA
 classpath="$work/classes:$work/pdfbox.jar:$android"
 for jar in "${crypto[@]}"; do classpath="$classpath:$jar"; done
 "$compiler/javac" -cp "$classpath" -d "$work/classes" "$work/Log.java" \
-  "$project/app/src/main/java/app/folio/PdfEngine.java" "$project/tests/engine/EngineChecks.java"
+  "$project/app/src/main/java/app/folio/PdfEngine.java" "$project/tests/engine/EngineChecks.java" "$project/tests/engine/CompressionChecks.java"
 python3 "$project/tests/engine/fixtures.py" generate "$work/fixtures"
 "$compiler/java" -Xmx48m -cp "$classpath" app.folio.EngineChecks "$work/fixtures"
 python3 "$project/tests/engine/fixtures.py" verify "$work/fixtures"
+
+python3 "$project/tests/engine/compression_fixtures.py" generate "$work/fixtures"
+"$compiler/java" -Xmx128m -cp "$classpath" app.folio.CompressionChecks "$work/fixtures"
+python3 "$project/tests/engine/compression_fixtures.py" verify "$work/fixtures"

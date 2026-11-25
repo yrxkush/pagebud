@@ -50,6 +50,7 @@ final class Editor {
         @Override protected int sizeOf(File k, Bitmap b) { return b.getByteCount(); }
     };
     private final Map<ImageView, Runnable> imageRequests = new WeakHashMap<>();
+    private String compression = "Medium";
     private String size = "Original", orientation = "Auto", quality = "Original";
     private int margin, position, top;
     private ListView list;
@@ -163,7 +164,7 @@ final class Editor {
         else if (is("merge")) message = "Choose the PDFs you want to combine. You can change their order before saving.";
         else if (is("split")) message = "Choose a document to extract a page range or save each page separately.";
         else if (is("organize")) message = "Choose a document to move, rotate, duplicate or extract its pages.";
-        else message = "Choose a document to check how much space lossless compression can save.";
+        else message = "Choose a PDF to compress. Image compression may reduce detail.";
         LinearLayout center = stack(true);
         center.setGravity(Gravity.CENTER_VERTICAL);
         center.setPadding(dp(6), dp(12), dp(6), dp(20));
@@ -214,6 +215,12 @@ final class Editor {
             Button settings = button(size + "  ·  " + orientation + "  ·  " + quality, false, this::imageSettings);
             settings.setContentDescription("Page and quality settings. " + settings.getText());
             body.addView(settings);
+        }
+        if (is("compress")) {
+            body.addView(button("Compression  ·  " + compression, false,
+                    () -> setting("Compression level", new String[]{"Low", "Medium", "High"},
+                            compression, value -> compression = value)));
+            body.addView(text("Images may lose detail. Your original stays unchanged.", 14, h.muted(), false));
         }
         String action = is("merge") ? "Merge documents" : is("image") ? "Create PDF" :
                 is("split") ? "Choose pages" : is("compress") ? "Check compression" : "Save organized PDF";
@@ -596,7 +603,7 @@ final class Editor {
         } else if (is("compress")) {
             h.work("Checking compression", () -> {
                 File out = h.temp(".pdf");
-                PdfEngine.compress(source.file, out, h::progress); return out;
+                PdfEngine.compress(source.file, out, PdfEngine.Level.valueOf(compression.toUpperCase(Locale.ROOT)), h::progress); return out;
             }, out -> compressionResult(source, out));
         } else splitOptions();
     }
@@ -608,12 +615,13 @@ final class Editor {
         if (after >= before) {
             output.delete();
             new AlertDialog.Builder(h).setTitle("Already compact").setMessage(
-                    "This PDF is " + bytes(before) + ". Lossless compression did not reduce its size.")
+                    "Original and result: " + bytes(before) + ". Saved 0 B (0%).")
                     .setPositiveButton("Done", null).show(); return;
         }
         new AlertDialog.Builder(h).setTitle("Save " + bytes(before - after))
                 .setMessage(bytes(before) + " → " + bytes(after) + "\n" +
-                        String.format(Locale.getDefault(), "%.1f%% smaller", 100d * (before - after) / before))
+                        (100d * (before-after)/before < .1 ? "<0.1% smaller" :
+                                String.format(Locale.getDefault(), "%.1f%% smaller", 100d * (before-after)/before)))
                 .setPositiveButton("Save PDF", (d,w) -> save(output, base(source.name) + "-compact.pdf", true))
                 .setNegativeButton("Cancel", (d,w) -> output.delete()).setOnCancelListener(d -> output.delete()).show();
     }
