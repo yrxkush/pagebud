@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:allowBackup="false" android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="false"
         android:label="Pagebud" android:icon="@drawable/folio_mark" android:theme="@style/FolioTheme"
         android:supportsRtl="true">
@@ -14,6 +17,8 @@
                 <data android:scheme="content" android:mimeType="application/pdf"/>
             </intent-filter>
         </activity>
+        <activity android:name=".ScannerActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize" />
         <provider android:name=".SharePdf" android:authorities="${applicationId}.share"
             android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".RenderService" android:process=":render" android:isolatedProcess="true" android:exported="false"/>

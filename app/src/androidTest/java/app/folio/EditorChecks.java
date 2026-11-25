@@ -19,11 +19,18 @@ public final class EditorChecks extends Instrumentation {
     private MainActivity activity;
     private final List<String> passed = new ArrayList<>();
     private static final String AUTH = "content://app.folio.debug.test.fixtures/";
-    private String only;
-    @Override public void onCreate(Bundle b) { super.onCreate(b); only=b==null?null:b.getString("tool"); start(); }
+    private String only,theme;
+    @Override public void onCreate(Bundle b) { super.onCreate(b); only=b==null?null:b.getString("tool"); theme=b==null?null:b.getString("theme");start(); }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if ("scanner-photos".equals(only)) {
+                result.putString("stream",ScannerChecks.photos(getTargetContext()));finish(Activity.RESULT_OK,result);return;
+            }
+            if ("scanner-engine".equals(only)) {
+                result.putString("stream","\nPASS "+ScannerChecks.run(getTargetContext())+"\n");
+                finish(Activity.RESULT_OK,result);return;
+            }
             if ("share-provider".equals(only)) {
                 ShareChecks.run(getTargetContext());
                 result.putString("stream", "\nPASS readonly share provider, expiry, safe filenames, independent lifetime\n");
@@ -33,6 +40,22 @@ public final class EditorChecks extends Instrumentation {
             Intent intent = new Intent(Intent.ACTION_MAIN).setClassName(getTargetContext(), MainActivity.class.getName())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity = (MainActivity) startActivitySync(intent);
+            if("scanner".equals(only) || "scanner-denied".equals(only) || "scanner-auto".equals(only)){
+                if(theme!=null){
+                    click("Appearance");click(new String[]{"Follow system","Light","Dark","AMOLED black"}[Integer.parseInt(theme)]);
+                }
+                if("scanner-denied".equals(only)){
+                    click("Scan Document");
+                    click(Build.VERSION.SDK_INT < 29 ? "Deny" : "Don’t allow");await("Allow camera access or choose Gallery");
+                    pick("Gallery","first.png");await("Page 1 of 1");click("Save");
+                    File jpg=exported("JPEG · page 1",".jpg");check(jpg.delete(),"Saved JPEG missing");
+                    pass("gallery import and save following camera denial");
+                } else if("scanner-auto".equals(only)){
+                    click("Scan Document");click("Batch off");await("1 page in batch · Frame the next page");
+                    SystemClock.sleep(2200);click("Pages");await("Page 1 of 1");
+                    pass("stable camera document automatically captured once in continuous batch");
+                } else scanner();
+            }
             if (only==null || only.equals("merge")) merge();
             if (only==null || only.equals("image")) images();
             if (only==null || only.equals("organize")) organize();
@@ -187,6 +210,74 @@ public final class EditorChecks extends Instrumentation {
             throw new AssertionError("No saved "+ext+" after "+button+"; visible "+tree(getUiAutomation().getRootInActiveWindow()));
         } finally { removeMonitor(save); }
     }
+    private void scanner() throws Exception {
+        long start=SystemClock.elapsedRealtime();
+        click("Scan Document");
+        await("Frame the page");
+        final androidx.camera.view.PreviewView[] preview={null};
+        long end=SystemClock.elapsedRealtime()+15000;
+        boolean[] streaming={false};
+        while(!streaming[0] && SystemClock.elapsedRealtime()<end){
+            runOnMainSync(()->{
+                for(View root:windows())preview[0]=cameraPreview(root);
+                if(preview[0]!=null)streaming[0]=preview[0].getPreviewStreamState().getValue()==androidx.camera.view.PreviewView.StreamState.STREAMING;
+            });
+            SystemClock.sleep(20);
+        }
+        check(streaming[0],"Camera did not stream");
+        long startup=SystemClock.elapsedRealtime()-start;
+        scannerScreenshot("camera");
+        click("Auto capture on");start=SystemClock.elapsedRealtime();click("Capture");await("Page 1 of 1");
+        long capture=SystemClock.elapsedRealtime()-start;
+        click("Scan more");pick("Gallery","first.png","second.jpg");await("Page 2 of 3");
+        click("Crop");click("Full page");dragScanCorner();click("Apply");click("Rotate");
+        click("Auto");click("Grayscale");scannerScreenshot("review");
+        click("Page options");click("Move earlier");await("Page 1 of 3");
+        click("Save");click("Paper · A4");click("Letter");
+        File pdf=exported("Save PDF",".pdf");
+        try(PDDocument doc=PDDocument.load(pdf)){check(doc.getNumberOfPages()==3,"Scanner PDF page count");}
+        finally{pdf.delete();}
+        click("Save");File jpg=exported("JPEG · page 1",".jpg");
+        try {check(android.graphics.BitmapFactory.decodeFile(jpg.getPath())!=null,"JPEG unreadable");}
+        finally{jpg.delete();}
+        click("Page options");click("Retake");await("Frame the page");click("Capture");await("Page 1 of 3");
+        click("Page options");click("Delete");click("Delete");await("Page 1 of 2");
+        pass("camera start to stream "+startup+" ms, shutter to review "+capture+" ms, gallery batch, crop, rotate, reorder, retake, filter, delete, JPEG and PDF");
+    }
+
+    private void dragScanCorner(){
+        android.graphics.Rect area=new android.graphics.Rect();
+        await("Drag the four corners to crop the page").getBoundsInScreen(area);
+        // The 90 x 120 fixture is fit-centred in the editor.
+        float scale=Math.min(area.width()/90f,area.height()/120f);
+        float left=area.exactCenterX()-45*scale+2, top=area.exactCenterY()-60*scale+2;
+        long start=SystemClock.uptimeMillis();
+        for(int i=0;i<=10;i++){
+            MotionEvent event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),i==0?MotionEvent.ACTION_DOWN:
+                    i==10?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,left+i*scale,top+i*scale,0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try{check(getUiAutomation().injectInputEvent(event,true),"Crop drag failed");}
+            finally{event.recycle();}
+        }
+    }
+
+    private void scannerScreenshot(String screen) throws IOException {
+        if(theme==null)return;
+        SystemClock.sleep(400);
+        android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
+        try(FileOutputStream out=new FileOutputStream(new File(getTargetContext().getCacheDir(),"qa-"+theme+"-"+screen+".png"))){
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+        } finally {image.recycle();}
+    }
+
+    private androidx.camera.view.PreviewView cameraPreview(View view){
+        if(view instanceof androidx.camera.view.PreviewView)return (androidx.camera.view.PreviewView)view;
+        if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){
+            androidx.camera.view.PreviewView found=cameraPreview(((ViewGroup)view).getChildAt(i));if(found!=null)return found;
+        }
+        return null;
+    }
+
     private boolean hasPreviewPixels(View view) {
         if (view instanceof android.widget.ImageView
                 && ((android.widget.ImageView)view).getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {

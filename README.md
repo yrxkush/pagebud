@@ -15,12 +15,13 @@
 
 Pagebud brings everyday PDF tasks into a native Android app. Choose documents with the system file picker, make your changes, and save a new file to a destination you choose.
 
-Processing happens on your device. The app declares no Android permissions, including internet access, and includes no account, advertising or analytics integration. Use local files for fully offline access; cloud storage providers shown in the system picker may need their own connection.
+Processing happens on your device. Only the scanner requests camera access. Gallery import works after camera denial. The app has no internet permission, accounts, advertising or analytics. Use local files for fully offline access; cloud storage providers shown in the system picker may need their own connection.
 
 ## Features
 
 | Tool | What it does |
 |---|---|
+| Scan Document | Capture paper automatically or manually, or import images. Correct corners, apply filters and save the batch as PDF or the current page as JPEG. |
 | Merge PDFs | Preview documents and arrange them before combining them. |
 | Image to PDF | Arrange images and choose original dimensions, A3, A4 or Letter, orientation, margins and image quality. |
 | Organize pages | Reorder, rotate, duplicate, delete or extract pages; insert PDFs or images; undo and redo edits. |
@@ -28,6 +29,12 @@ Processing happens on your device. The app declares no Android permissions, incl
 | Compress PDFs | Check the measured savings from lossless compression before saving. |
 | PDF viewer | Scroll, pinch to zoom, navigate with thumbnails, use full screen and share through Android's Sharesheet. |
 | Appearance | Follow the system theme or select light, dark or AMOLED black. |
+
+### Scanning pages
+
+Open **Scan Document** and frame all four corners. In Auto mode, hold the camera still until capture. **Batch on** keeps the camera open between pages. Move the scanned page out of view before framing the next one, or tap **Capture**. Tap **Pages** to review the batch.
+
+Drag corners in **Crop**, or choose **Full page** to keep the entire image. **Auto** and **Color** retain coloured marks. **Original** keeps the source colours after cropping and rotation. Use **Page options** to move, retake or delete the current page. **Save** offers A4, Letter or original PDF dimensions and three quality levels. JPEG saves the selected page. Scanner exports contain newly rendered pixels and omit input EXIF location data.
 
 ## Screenshots
 
@@ -68,6 +75,8 @@ cd pagebud
 ./gradlew --no-daemon :app:assembleDebug
 ```
 
+For a smaller standalone APK for an arm64 device, add `-PpagebudAbi=arm64-v8a` to the build command. The default APK includes all four Android ABIs.
+
 The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The first build needs internet access to download dependencies.
 
 The [debug APK workflow](.github/workflows/debug-apk.yml) also provides a `Pagebud-debug` artifact. The [release workflow](.github/workflows/release.yml) builds a debug APK when a `v*` tag is pushed and publishes it as `Pagebud.apk` on a GitHub Release.
@@ -75,6 +84,7 @@ The [debug APK workflow](.github/workflows/debug-apk.yml) also provides a `Pageb
 ## Tech stack
 
 - **Java and native Android Views** for the interface.
+- **CameraX and OpenCV** for offline capture and document detection.
 - **PDFBox-Android** for PDF editing and assembly.
 - **Android PdfRenderer and bitmap decoders** for previews and images.
 - **Android storage picker and Sharesheet** for file access and sharing.

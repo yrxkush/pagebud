@@ -20,7 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 
-public final class MainActivity extends Activity {
+public class MainActivity extends Activity {
     public static final class Input {
         public final File file;
         public final String name;
@@ -63,11 +63,6 @@ public final class MainActivity extends Activity {
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         setTheme(dark ? R.style.FolioDark : R.style.FolioLight);
         super.onCreate(state);
-        PDFBoxResourceLoader.init(getApplicationContext());
-        try { session = new SessionFiles(getCacheDir()); }
-        catch(IOException ex) { new PageSheet(this).message(ex.getMessage())
-            .positive("Close",(d,w)->finish()).onCancel(d->finish()).show(); return; }
-        io.execute(session::sweepAbandoned);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
@@ -86,6 +81,20 @@ public final class MainActivity extends Activity {
             return i;
         });
         setContentView(shell);
+        io.execute(()->{
+            try {
+                PDFBoxResourceLoader.init(getApplicationContext());
+                session=new SessionFiles(getCacheDir());
+                main.post(()->{if(!dead)openInitialScreen(state);});
+                session.sweepAbandoned();
+            } catch(IOException ex){
+                main.post(()->{if(!dead)new PageSheet(this).message(ex.getMessage())
+                        .positive("Close",(d,w)->finish()).onCancel(d->finish()).show();});
+            }
+        });
+    }
+
+    private void openInitialScreen(Bundle state) {
         home();
         Intent intent = getIntent();
         if (state == null && Intent.ACTION_VIEW.equals(intent.getAction()) && local(intent.getData())) {
@@ -153,6 +162,7 @@ public final class MainActivity extends Activity {
         page.addView(title);
         space(page,16);
         String[][] entries={
+            {"scan","Scan Document","Capture, crop and save paper pages"},
             {"merge","Merge PDF","Combine documents in your chosen order"},
             {"image","Image to PDF","Turn photos and scans into a document"},
             {"organize","Organize pages","Reorder, rotate, insert or remove pages"},
@@ -174,7 +184,8 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1); copyParams.leftMargin=dp(12); copyParams.rightMargin=dp(8); row.addView(copy,copyParams);
             row.addView(new Mark(this,"chevron",muted()),sized(16,16)); row.setFocusable(true);
             row.setContentDescription(e[1]+". "+e[2]); row.setOnClickListener(v->{
-                if(e[0].equals("viewer")) pick(false,false,this::openViewer);
+                if(e[0].equals("scan")) startActivity(new Intent(this,ScannerActivity.class));
+                else if(e[0].equals("viewer")) pick(false,false,this::openViewer);
                 else { editor=new Editor(this,e[0]); editor.show(); }
             });
             page.addView(row); space(page,8);
@@ -221,7 +232,7 @@ public final class MainActivity extends Activity {
         String name = displayName(filename,"Document.pdf");
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(Intent.EXTRA_LOCAL_ONLY,true).setType(name.toLowerCase(Locale.ROOT).endsWith(".zip") ?
-                "application/zip" : "application/pdf").putExtra(Intent.EXTRA_TITLE,name);
+                "application/zip" : name.endsWith(".jpg") ? "image/jpeg" : "application/pdf").putExtra(Intent.EXTRA_TITLE,name);
         try { startActivityForResult(intent,SAVE); }
         catch(ActivityNotFoundException ex) { saved=null; export=null; error("The system save dialog is unavailable."); }
     }
@@ -382,6 +393,8 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    void discard(File file) { if(!dead)io.execute(file::delete); }
+    boolean working() { return busy != null; }
     private void finishWork() { ++generation; if(busy!=null) busy.dismiss(); busy=null; }
     public void error(String message) {
         if(!dead && !isFinishing()) new PageSheet(this).title("Couldn’t finish").message(message).positive("OK",null).show();
@@ -398,7 +411,7 @@ public final class MainActivity extends Activity {
         Viewer.dispose(this);
         finishWork();
         main.removeCallbacksAndMessages(null);
-        if(session!=null) io.execute(session::close);
+        io.execute(()->{if(session!=null)session.close();});
         io.shutdown();
         super.onDestroy();
     }

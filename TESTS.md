@@ -28,3 +28,27 @@ To reproduce these checks, build and install the debug app and the Android test 
 The signed update installed over Folio on the API 28 emulator. The release opened a two-page PDF from an independent app and accepted horizontal swipes in both directions. Share opened Android’s ChooserActivity. An independent recipient received Field notes.pdf as application/pdf with read access, denied write access, and a SHA-256 identical to the original 2,092 bytes. Captures are in output/pagebud-screenshots.
 
 Debug instrumentation confirmed direct grip drags changed exported order for merged PDFs, images and organizer pages, including undo and redo. The merge input injector needed a retry. A separate debug viewer run timed out binding the preview service; the signed release completed the viewer and sharing checks above. Provider tests passed for safe display names, read-only access, expiry and survival after source-session cleanup.
+
+## Offline document scanner
+
+The scanner engine ran on arm64 emulators at the minimum Android API (26) and on API 35 with both 4 KiB and 16 KiB memory pages. Each run located all four corners within 2.5% of the image diagonal on 60 generated scenes after five warmups. The largest corner error was 2.022%. Times below are individual emulator runs.
+
+| Android emulator | Detection p50 / p95 | Locate a 2560 × 1920 page | Enhance and encode JPEG | Export 100 pages |
+| --- | --- | --- | --- | --- |
+| API 26 | 1.17 / 2.71 ms | 10 ms | 24 ms | 0.87 s |
+| API 35, 4 KiB | 2.29 / 10.28 ms | 46 ms | 189 ms | 3.76 s |
+| API 35, 16 KiB | 2.24 / 7.09 ms | 74 ms | 216 ms | 2.48 s |
+
+The engine check reopened the 100-page PDF and compared its embedded JPEG with the encoded scan byte for byte. On three labelled development photographs, the worst corner error per photo was 0.61% (desk), 0.27% (printed page) and 1.91% (striped fabric). These photos informed development. Accuracy on unseen photographs and performance on physical phones remain unmeasured.
+
+On API 35, the camera-to-export check exercised shutter capture, gallery batch import, corner adjustment, rotation, filtering, page order, retake, deletion, JPEG save and multipage PDF save. It passed with both memory page sizes. Additional checks covered all four appearance modes, gallery export after camera permission denial and a stable virtual camera scene that triggered exactly one automatic capture in continuous batch mode.
+
+For a local run, install the debug app and instrumentation APKs on the same emulator. Grant camera access for the camera workflow. Run each command separately and inspect the instrumentation output for PASS.
+
+```sh
+adb shell am instrument -w -e tool scanner-engine app.folio.debug.test/app.folio.EditorChecks
+adb shell am instrument -w -e tool scanner app.folio.debug.test/app.folio.EditorChecks
+python3 verification/ScannerApk.py app/build/outputs/apk/debug/app-debug.apk
+```
+
+The API 26 emulator imported a gallery page and saved a readable JPEG with camera access denied. It also streamed camera preview frames. Its virtual camera provider crashed in the system JPEG thumbnail encoder at shutter time. End-to-end camera capture on Android 8.0 still needs verification on another device.

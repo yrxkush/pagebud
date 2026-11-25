@@ -41,6 +41,16 @@ public final class ImageEngine {
     public static void create(List<File> images, File output, String pageSize,
                               String orientation, int marginPt, String quality,
                               Progress progress) throws IOException {
+        create(images,output,pageSize,orientation,marginPt,quality,progress,false);
+    }
+
+    /** Input consists exclusively of JPEGs rendered into sRGB by ScannerEngine. */
+    static void createScans(List<File> images,File output,String pageSize,Progress progress) throws IOException {
+        create(images,output,pageSize,"auto",0,"original",progress,true);
+    }
+
+    private static void create(List<File> images, File output, String pageSize, String orientation,
+                               int marginPt,String quality,Progress progress,boolean scanned) throws IOException {
         if (images.isEmpty() || images.size() > 1000) throw new IOException("Choose 1 to 1,000 images.");
         if (output.length() != 0 || images.contains(output)) throw new IOException("Choose a new output file.");
         if (marginPt < 0 || marginPt > 144) throw new IOException("Use margins from 0 to 144 points.");
@@ -60,7 +70,7 @@ public final class ImageEngine {
                 for (File file : images) {
                     checkCancelled();
                     if (progress != null) progress.update(done, images.size());
-                    addPage(doc, file, pageSize, orientation, marginPt, jpegQuality);
+                    addPage(doc, file, pageSize, orientation, marginPt, jpegQuality, scanned);
                     done++;
                 }
                 checkCancelled();
@@ -104,7 +114,7 @@ public final class ImageEngine {
     }
 
     /** Inspect the JPEG header only. Profiled and uncommon encodings use the colour-managed decoder. */
-    private static int directJpegComponents(File file, BitmapFactory.Options info) throws IOException {
+    private static int directJpegComponents(File file, BitmapFactory.Options info, boolean scanned) throws IOException {
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             if (in.length() < 4 || in.readUnsignedShort() != 0xffd8) return 0;
             in.seek(in.length() - 2);
@@ -120,7 +130,7 @@ public final class ImageEngine {
                 int length = in.readUnsignedShort();
                 long end = in.getFilePointer() + length - 2;
                 if (length < 2 || end > in.length()) return 0;
-                if (tag == 0xe2 || tag == 0xee) return 0;
+                if ((!scanned && tag == 0xe2) || tag == 0xee) return 0;
                 if (tag == 0xc0 || tag == 0xc1 || tag == 0xc2) {
                     if (length < 8 || in.readUnsignedByte() != 8 || in.readUnsignedShort() != info.outHeight
                             || in.readUnsignedShort() != info.outWidth) return 0;
@@ -134,13 +144,13 @@ public final class ImageEngine {
     }
 
     private static void addPage(PDDocument doc, File file, String size, String orientation,
-                                int margin, int jpegQuality) throws IOException {
+                                int margin, int jpegQuality, boolean scanned) throws IOException {
         BitmapFactory.Options info = bounds(file);
         int exif = orientation(file);
         int width = info.outWidth;
         int height = info.outHeight;
         int components = jpegQuality == 0 && "image/jpeg".equals(info.outMimeType)
-                ? directJpegComponents(file, info) : 0;
+                ? directJpegComponents(file, info, scanned) : 0;
         PDImageXObject image = new PDImageXObject(doc);
         image.setBitsPerComponent(8);
         image.setColorSpace(components == 1 ? PDDeviceGray.INSTANCE : PDDeviceRGB.INSTANCE);
@@ -297,8 +307,12 @@ public final class ImageEngine {
     }
 
     public static Bitmap thumbnail(File file, int maxEdge) throws IOException {
+        return orientedBitmap(file, Math.max(1, Math.min(2048, maxEdge)));
+    }
+
+    static Bitmap orientedBitmap(File file, int maxEdge) throws IOException {
         BitmapFactory.Options info = bounds(file);
-        Bitmap bitmap = decode(file, info, Math.max(1, Math.min(2048, maxEdge)), false, new int[2]);
+        Bitmap bitmap = decode(file, info, maxEdge, false, new int[2]);
         if (Build.VERSION.SDK_INT >= 28) return bitmap;
         android.graphics.Matrix matrix = new android.graphics.Matrix();
         switch (orientation(file)) {
