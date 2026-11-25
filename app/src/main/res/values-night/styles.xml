@@ -1,1 +1,3 @@
-<resources><style name="FolioTheme" parent="FolioDark"/></resources>
+<resources>
+    <style name="FolioTheme" parent="FolioDark"/>
+</resources>

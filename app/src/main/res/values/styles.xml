@@ -1,14 +1,28 @@
 <resources>
     <style name="FolioLight" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorControlHighlight">#24285E48</item>
         <item name="android:colorAccent">#28644F</item>
         <item name="android:windowBackground">#F8F8F3</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
     <style name="FolioDark" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorControlHighlight">#30A5D9B9</item>
         <item name="android:colorAccent">#A4D7B9</item>
         <item name="android:windowBackground">#171B19</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <!-- Applied over the activity theme so forced Light/Dark and AMOLED inputs
+         keep their foreground colors regardless of the system night setting. -->
+    <style name="FolioSheet" parent="">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:backgroundDimEnabled">true</item>
     </style>
     <style name="FolioTheme" parent="FolioLight"/>
 </resources>

@@ -7,6 +7,7 @@ import android.view.View;
 /** A small set of line icons on a shared 24-unit grid. */
 final class Mark extends View {
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
     private final String glyph;
     private final int tint;
     Mark(Context context, String glyph, int tint) {
@@ -16,16 +17,30 @@ final class Mark extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     void line(Canvas c,float... pairs) {
-        Path path=new Path(); path.moveTo(pairs[0],pairs[1]);
+        path.rewind(); path.moveTo(pairs[0],pairs[1]);
         for(int i=2;i<pairs.length;i+=2) path.lineTo(pairs[i],pairs[i+1]);
         c.drawPath(path,pen);
     }
     @Override protected void onDraw(Canvas c) {
         float scale=Math.min(getWidth(),getHeight())/24f;
         c.save(); c.translate((getWidth()-24*scale)/2,(getHeight()-24*scale)/2); c.scale(scale,scale);
-        pen.setColor(tint); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(1.65f);
+        pen.setColor(tint); pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(2f);
         pen.setStrokeJoin(Paint.Join.ROUND); pen.setStrokeCap(Paint.Cap.ROUND);
         switch(glyph) {
+            case "handle":
+                for (int x=9;x<=15;x+=6) for (int y=6;y<=18;y+=6) c.drawPoint(x,y,pen);
+                break;
+            case "undo": line(c,9,4,4,9,9,14); line(c,4,9,14,9);
+                c.drawArc(10,9,20,19,-90,180,false,pen); break;
+            case "redo": line(c,15,4,20,9,15,14); line(c,20,9,10,9);
+                c.drawArc(4,9,14,19,-90,-180,false,pen); break;
+            case "rotate": c.drawArc(5,5,19,19,-85,295,false,pen); line(c,12,2,16,5,12,8); break;
+            case "duplicate": c.drawRoundRect(8,8,20,21,2,2,pen); line(c,15,5,15,3,4,3,4,16,5,16); break;
+            case "delete": line(c,4,7,20,7); line(c,7,7,8,20,16,20,17,7); line(c,9,4,15,4); break;
+            case "export": line(c,12,15,12,3,7,8); line(c,12,3,17,8); line(c,4,14,4,20,20,20,20,14); break;
+            case "select": c.drawRoundRect(3,3,21,21,4,4,pen); line(c,7,12,10,15,17,8); break;
+            case "clear": line(c,6,6,18,18); line(c,18,6,6,18); break;
+            case "add": line(c,12,4,12,20); line(c,4,12,20,12); break;
             case "back": line(c,19,12,5,12,12,5); line(c,5,12,12,19); break;
             case "share":
                 line(c,7,11,16,6); line(c,7,13,16,18);

@@ -333,12 +333,12 @@ public final class EditorChecks extends Instrumentation {
     private void organize() throws Exception {
         fresh("Organize pages");
         pick("Choose PDF","a.pdf");
-        click("Page 1"); click("Actions"); click("Rotate clockwise");
-        click("Actions"); click("Duplicate");
-        click("Actions"); click("Delete");
+        click("Page 1"); click("Rotate");
+        click("Duplicate");
+        click("Delete");
         click("Undo"); click("Redo");
         click("Add"); pick("Pages from PDF","b.pdf");
-        click("Page 3"); click("Actions"); verify(exported("Extract to PDF",".pdf"),new int[]{450},null);
+        click("Page 3"); verify(exported("Export",".pdf"),new int[]{450},null);
         click("Add"); pick("Images","first.png");
         click("Reorder or edit Page 4"); click("Move to position…");
         AccessibilityNodeInfo position=await("4");

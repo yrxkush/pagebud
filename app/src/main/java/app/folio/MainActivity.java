@@ -1,15 +1,12 @@
 package app.folio;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+
 import android.content.*;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
@@ -37,13 +34,14 @@ public final class MainActivity extends Activity {
     private final HashSet<Uri> sourceUris = new HashSet<>();
     private SessionFiles session;
     private Editor editor;
+    final PageUi ui = new PageUi(this);
     private FrameLayout shell;
     private boolean viewerEdgeToEdge;
     private boolean dark, black, pickerImages;
     private Consumer<List<Input>> picked;
     private Runnable saved;
     private File export;
-    private AlertDialog busy;
+    private PageSheet busy;
     private ProgressBar bar;
     private TextView jobStatus;
     private volatile boolean cancelled, dead;
@@ -67,8 +65,8 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         PDFBoxResourceLoader.init(getApplicationContext());
         try { session = new SessionFiles(getCacheDir()); }
-        catch(IOException ex) { new AlertDialog.Builder(this).setMessage(ex.getMessage())
-            .setPositiveButton("Close",(d,w)->finish()).setOnCancelListener(d->finish()).show(); return; }
+        catch(IOException ex) { new PageSheet(this).message(ex.getMessage())
+            .positive("Close",(d,w)->finish()).onCancel(d->finish()).show(); return; }
         io.execute(session::sweepAbandoned);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -119,12 +117,7 @@ public final class MainActivity extends Activity {
         boolean navigate = previous != null && (previous instanceof ScrollView || v instanceof ScrollView);
         shell.removeAllViews();
         shell.addView(v,new FrameLayout.LayoutParams(-1,-1));
-        if (navigate && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            v.setAlpha(0.82f);
-            v.setTranslationY(dp(4));
-            v.animate().alpha(1f).translationY(0).setDuration(145)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
-        }
+        if (navigate) ui.enter(v);
     }
     public void sharePdf(File file,String name) { SharePdf.share(this,file,name); }
     public File temp(String suffix) { return session.file(suffix.startsWith(".") ? suffix : "."+suffix); }
@@ -134,20 +127,10 @@ public final class MainActivity extends Activity {
         t.setText(s); t.setTextColor(color); t.setTextSize(size); t.setTypeface(Typeface.create(family,Typeface.NORMAL));
         t.setIncludeFontPadding(false); return t;
     }
-    private GradientDrawable shape(int fill,int radius) {
-        GradientDrawable d = new GradientDrawable(); d.setColor(fill); d.setCornerRadius(dp(radius)); return d;
-    }
-    private RippleDrawable feedback(int fill,int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(dark ? 0x30ffffff : 0x180c3d20), shape(fill,radius),shape(Color.WHITE,radius));
-    }
     private LinearLayout.LayoutParams sized(int w,int h) {
         return new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));
     }
     private void space(LinearLayout l,int h) { l.addView(new Space(this),sized(1,h)); }
-    private void divider(LinearLayout l,int indent) {
-        View v = new View(this); v.setBackgroundColor(dark?0xff374039:0xffdce2d8);
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,1); p.leftMargin=dp(indent); l.addView(v,p);
-    }
     public void home() {
         if (editor != null) { editor.close(); editor=null; }
         sourceUris.clear();
@@ -156,61 +139,54 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setVerticalScrollBarEnabled(false);
         FrameLayout container = new FrameLayout(this);
         scroll.addView(container);
-        LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
-        int width = getResources().getConfiguration().screenWidthDp;
-        int gutter = dp(width<360 ? 16 : 24);
-        page.setPadding(gutter,dp(14),gutter,dp(24));
-        container.addView(page,new FrameLayout.LayoutParams(width>620?dp(620):-1,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        LinearLayout page = ui.column(620,true);
+        container.addView(page,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
         LinearLayout brand = new LinearLayout(this); brand.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.folio_mark); brand.addView(logo,sized(32,32));
         TextView name=label("Pagebud",23,ink(),"sans-serif-medium"); name.setLetterSpacing(-0.04f);
         LinearLayout.LayoutParams brandText = new LinearLayout.LayoutParams(0,-2,1); brandText.leftMargin=dp(10); brand.addView(name,brandText);
-        FrameLayout themeButton = new FrameLayout(this); themeButton.setBackground(feedback(surface(),24));
-        themeButton.addView(new Mark(this,"theme",accent()),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
-        themeButton.setContentDescription("Appearance"); themeButton.setOnClickListener(v->appearance()); themeButton.setFocusable(true);
-        brand.addView(themeButton,sized(48,48)); page.addView(brand);
-        space(page,30);
-        TextView title = label("PDF toolbox",36,ink(),"serif"); if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
-        page.addView(title); space(page,6);
-        page.addView(label("Private, offline document tools",15,muted(),"sans-serif"));
-        space(page,22); divider(page,0);
+        brand.addView(ui.action("theme","Appearance",false,this::appearance),sized(48,48));
+        page.addView(brand);
+        space(page,PageUi.SECTION);
+        TextView title = ui.text("PDF toolbox",28,ink(),true);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        page.addView(title);
+        space(page,16);
         String[][] entries={
             {"merge","Merge PDF","Combine documents in your chosen order"},
             {"image","Image to PDF","Turn photos and scans into a document"},
             {"organize","Organize pages","Reorder, rotate, insert or remove pages"},
             {"split","Split PDF","Extract pages or divide a document"},
-            {"compress","Compress PDF","Reduce file size without quality loss"},
+            {"compress","Compress PDF","Choose a level and check the savings"},
             {"viewer","PDF viewer","Read, zoom and navigate"}
         };
         for(int i=0;i<entries.length;i++) {
             String[] e=entries[i];
-            LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(76));
-            row.setPadding(0,dp(10),0,dp(10)); row.setBackground(feedback(Color.TRANSPARENT,8));
+            LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL); row.setMinimumHeight(dp(72));
+            row.setPadding(dp(16),dp(12),dp(12),dp(12)); row.setBackground(ui.surface(surface(),24,true));
             FrameLayout tile = new FrameLayout(this);
-            int color=i%3==0?(dark?0xff2a3e32:0xffdcebdd):i%3==1?(dark?0xff42382b:0xfff0e6d4):(dark?0xff303a41:0xffe1e8ec);
-            int iconColor=i%3==0?accent():i%3==1?(dark?0xffe8c798:0xff695237):(dark?0xffbbd3e3:0xff425c69);
-            tile.setBackground(shape(color,12));
-            tile.addView(new Mark(this,e[0],iconColor),new FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER));
+            tile.setBackground(ui.shape(ui.alpha(accent(),32),-1,0));
+            tile.addView(new Mark(this,e[0],accent()),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
             row.addView(tile,sized(44,44));
             LinearLayout copy = new LinearLayout(this); copy.setOrientation(LinearLayout.VERTICAL);
             copy.addView(label(e[1],18,ink(),"sans-serif-medium")); space(copy,3);
-            copy.addView(label(e[2],13,muted(),"sans-serif"));
-            LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1); copyParams.leftMargin=dp(14); copyParams.rightMargin=dp(8); row.addView(copy,copyParams);
+            copy.addView(label(e[2],14,muted(),"sans-serif"));
+            LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(0,-2,1); copyParams.leftMargin=dp(12); copyParams.rightMargin=dp(8); row.addView(copy,copyParams);
             row.addView(new Mark(this,"chevron",muted()),sized(16,16)); row.setFocusable(true);
             row.setContentDescription(e[1]+". "+e[2]); row.setOnClickListener(v->{
                 if(e[0].equals("viewer")) pick(false,false,this::openViewer);
                 else { editor=new Editor(this,e[0]); editor.show(); }
             });
-            page.addView(row); divider(page,i==entries.length-1?0:58);
+            page.addView(row); space(page,8);
         }
         screen(scroll);
     }
 
     private void appearance() {
         String[] modes={"Follow system","Light","Dark","AMOLED black"};
-        new AlertDialog.Builder(this).setTitle("Appearance").setSingleChoiceItems(modes,getSharedPreferences("settings",0).getInt("theme",0),
+        new PageSheet(this).title("Appearance").choices(modes,getSharedPreferences("settings",0).getInt("theme",0),
             (d,i)->{ getSharedPreferences("settings",0).edit().putInt("theme",i).apply(); d.dismiss(); recreate(); })
-            .setNegativeButton("Close",null).show();
+            .negative("Close",null).show();
     }
     private void openViewer(List<Input> values) {
         if (!values.isEmpty()) Viewer.show(this,values.get(0).file,values.get(0).name,this::home);
@@ -369,13 +345,13 @@ public final class MainActivity extends Activity {
         if(busy!=null || dead) return;
         cancelled=false; lastProgress=0; ++generation;
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24),dp(18),dp(24),dp(4));
+        content.setPadding(0,dp(4),0,0);
         bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         bar.setIndeterminate(true); content.addView(bar,sized(-1,8)); space(content,10);
         jobStatus=label("Working…",14,muted(),"sans-serif"); content.addView(jobStatus);
-        busy=new AlertDialog.Builder(this).setTitle(title).setView(content).setNegativeButton("Cancel",null).create();
+        busy=new PageSheet(this).title(title).view(content).negative("Cancel",null);
         busy.setCancelable(false); busy.show();
-        busy.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+        busy.getButton(PageSheet.BUTTON_NEGATIVE).setOnClickListener(v->{
             cancelWork(); v.setEnabled(false); jobStatus.setText("Cancelling…");
         });
         io.execute(()->{
@@ -408,7 +384,7 @@ public final class MainActivity extends Activity {
     }
     private void finishWork() { ++generation; if(busy!=null) busy.dismiss(); busy=null; }
     public void error(String message) {
-        if(!dead && !isFinishing()) new AlertDialog.Builder(this).setTitle("Couldn’t finish").setMessage(message).setPositiveButton("OK",null).show();
+        if(!dead && !isFinishing()) new PageSheet(this).title("Couldn’t finish").message(message).positive("OK",null).show();
     }
     @Override public void onBackPressed() {
         if(busy!=null) return;

@@ -1,6 +1,6 @@
 package app.folio;
 
-import android.app.AlertDialog;
+
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -55,7 +55,7 @@ final class Editor {
     private int margin, position, top;
     private ListView list;
     private LinearLayout body;
-    private boolean closed, dirty;
+    private boolean closed, dirty, selectionBarVisible;
     private List<SplitPlan> groups;
     private String ranges = "1";
 
@@ -84,36 +84,18 @@ final class Editor {
         return view;
     }
     private TextView text(String s, float sp, int color, boolean medium) {
-        TextView v = new TextView(h);
-        v.setText(s);
-        v.setTextSize(sp);
-        v.setTextColor(color);
-        if (medium) v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        return v;
+        return h.ui.text(s,sp,color,medium);
     }
-    private GradientDrawable shape(int color, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-        return d;
+    private Button button(String name, boolean primary, Runnable action) {
+        return h.ui.button(name,primary,action);
     }
-    private RippleDrawable ripple(int color, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(0x33688878), shape(color, radius), null);
+    private View icon(String glyph,String name,Runnable action) {
+        return h.ui.action(glyph,name,false,action);
     }
-    private Button button(String name, boolean main, Runnable run) {
-        Button b = new Button(h, null, android.R.attr.borderlessButtonStyle);
-        b.setAllCaps(false);
-        b.setText(name);
-        b.setMinHeight(dp(48));
-        b.setMinimumWidth(dp(48));
-        b.setMinWidth(dp(48));
-        b.setTextSize(15);
-        b.setPadding(dp(14), dp(4), dp(14), dp(4));
-        b.setTextColor(main ? h.paper() : h.accent());
-        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setBackground(ripple(main ? h.accent() : 0x00000000, 14));
-        b.setOnClickListener(v -> run.run());
-        return b;
+    private void addIcon(LinearLayout row,View icon) {
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(PageUi.TOUCH),dp(PageUi.TOUCH));
+        if (row.getChildCount() > 0) p.setMarginStart(dp(PageUi.GAP));
+        row.addView(icon,p);
     }
     private void weighted(LinearLayout row, View v) {
         row.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
@@ -130,32 +112,35 @@ final class Editor {
     void show() {
         if (closed) return;
         rememberScroll();
-        body = stack(true);
+        body = h.ui.column(720,false);
         body.setBackgroundColor(h.paper());
-        body.setPadding(dp(18), dp(4), dp(18), dp(12));
         LinearLayout nav = stack(false);
-        Button back = button("‹", false, this::exit);
-        back.setTextSize(30);
-        back.setContentDescription("Back");
-        nav.addView(back);
-        nav.addView(new Space(h), new LinearLayout.LayoutParams(0, 0, 1));
-        if (is("organize") && groups == null) {
-            Button undo = button("Undo", false, () -> restore(undos, redos));
-            Button redo = button("Redo", false, () -> restore(redos, undos));
-            enabled(undo, !undos.isEmpty());
-            enabled(redo, !redos.isEmpty());
-            nav.addView(undo);
-            nav.addView(redo);
+        addIcon(nav,icon("back","Back",this::exit));
+        TextView heading=text(groups==null ? title() : "Review split",28,h.ink(),true);
+        heading.setPadding(dp(12),dp(4),dp(4),dp(4));
+        if (android.os.Build.VERSION.SDK_INT>=28) heading.setAccessibilityHeading(true);
+        LinearLayout titles = stack(true);
+        titles.addView(heading);
+        if (is("organize") && !items.isEmpty()) {
+            TextView count = text(selected.isEmpty() ? pages(items.size()) : selected.size()+" selected",14,h.muted(),false);
+            count.setPadding(dp(12),0,0,0);
+            titles.addView(count);
         }
-        body.addView(nav);
-        TextView heading = text(groups == null ? title() : "Review split", 28, h.ink(), true);
-        heading.setPadding(dp(6), dp(8), dp(6), dp(5));
-        body.addView(heading);
+        weighted(nav,titles);
+        body.addView(nav,-1,-2);
+        if (is("organize") && items.isEmpty() && (!undos.isEmpty() || !redos.isEmpty())) {
+            LinearLayout history = stack(false);
+            addHistory(history);
+            body.addView(history);
+        }
         list = null;
         if (items.isEmpty()) empty();
         else if (groups != null) review();
         else documentList();
-        h.screen(body);
+        selectionBarVisible = is("organize") && !selected.isEmpty();
+        FrameLayout stage=new FrameLayout(h);
+        stage.addView(body,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER_HORIZONTAL));
+        h.screen(stage);
     }
     private static void enabled(View v, boolean yes) { v.setEnabled(yes); v.setAlpha(yes ? 1f : .4f); }
     private void empty() {
@@ -167,49 +152,67 @@ final class Editor {
         else message = "Choose a PDF to compress. Image compression may reduce detail.";
         LinearLayout center = stack(true);
         center.setGravity(Gravity.CENTER_VERTICAL);
-        center.setPadding(dp(6), dp(12), dp(6), dp(20));
+        center.setPadding(0,dp(12),0,dp(PageUi.SECTION));
         label(center, is("image") ? "Start with your images" : "Start with a document", 20, h.ink(), true);
         TextView detail = text(message, 16, h.muted(), false);
         detail.setPadding(0, dp(8), 0, 0);
         center.addView(detail);
-        body.addView(center, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout tile=new FrameLayout(h);
+        tile.setBackground(h.ui.shape(h.ui.alpha(h.accent(),28),24,0));
+        tile.addView(new Mark(h,mode,h.accent()),new FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER));
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(dp(56),dp(56));
+        tp.bottomMargin=dp(16); center.addView(tile,0,tp);
+        ScrollView intro = new ScrollView(h);
+        intro.setFillViewport(true);
+        intro.addView(center);
+        body.addView(intro, new LinearLayout.LayoutParams(-1, 0, 1));
         body.addView(button(is("image") ? "Choose images" : (is("merge") ? "Choose PDFs" : "Choose PDF"),
                 true, () -> pick(is("image"))));
     }
+    private void addHistory(LinearLayout row) {
+        View undo = icon("undo","Undo",() -> restore(undos,redos));
+        View redo = icon("redo","Redo",() -> restore(redos,undos));
+        enabled(undo,!undos.isEmpty());
+        enabled(redo,!redos.isEmpty());
+        addIcon(row,undo);
+        addIcon(row,redo);
+    }
+
     private void documentList() {
         LinearLayout tools = stack(false);
-        tools.setPadding(dp(6), 0, 0, 0);
+        tools.setPadding(0,dp(PageUi.GAP),0,dp(PageUi.GAP));
         String summary;
-        if (!selected.isEmpty()) summary = selected.size() + " selected";
-        else if (is("organize")) summary = pages(items.size());
-        else if (is("image")) summary = items.size() + (items.size() == 1 ? " image" : " images");
+        if (is("image")) summary = items.size() + (items.size() == 1 ? " image" : " images");
         else summary = items.size() + (items.size() == 1 ? " document" : " documents");
-        weighted(tools, text(summary, 14, h.muted(), true));
         if (is("organize")) {
-            Button edit = button(selected.isEmpty() ? "Select" : "Actions", false, () -> {
-                if (selected.isEmpty()) {
-                    selected.addAll(items); show();
-                } else actions();
-            });
-            edit.setContentDescription(selected.isEmpty() ? "Select all pages" : "Selected page actions");
-            tools.addView(edit);
+            addHistory(tools);
+            weighted(tools,new Space(h));
+        } else weighted(tools,text(summary,14,h.muted(),true));
+        if (is("organize")) {
+            addIcon(tools,icon("select","Select all",()->{selected.addAll(items); show();}));
+            View clear=icon("clear","Clear selection",()->{selected.clear(); show();});
+            enabled(clear,!selected.isEmpty()); addIcon(tools,clear);
         }
-        if (multi()) tools.addView(button("Add", false, () -> {
+        if (multi()) addIcon(tools,icon("add","Add", () -> {
             if (is("organize")) choice("Insert after selection", new String[]{"Pages from PDF", "Images"}, i -> pick(i == 1));
             else pick(is("image"));
         }));
         else tools.addView(button("Replace", false, () -> pick(false)));
         body.addView(tools);
-        if (multi() && items.size() > 1) {
+        if (multi() && !is("organize") && items.size() > 1 && h.getResources().getConfiguration().screenHeightDp >= 520) {
             TextView hint = text("Drag a handle to reorder. Tap it for options.", 13, h.muted(), false);
-            hint.setPadding(dp(6), 0, dp(6), dp(8));
+            hint.setPadding(0, 0, dp(6), dp(8));
             body.addView(hint);
         }
         list = multi() ? new ReorderList() : new ListView(h);
-        list.setDivider(new ColorDrawable(h.surface()));
-        list.setDividerHeight(dp(1));
+        list.setDivider(new ColorDrawable(h.paper()));
+        list.setDividerHeight(dp(PageUi.GAP));
         list.setAdapter(new ItemAdapter());
-        body.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        ListView documents=list;
+        FrameLayout workspace=new FrameLayout(h);
+        workspace.addView(documents,-1,-1);
+        body.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
+        if (is("organize") && !selected.isEmpty()) selectionToolbar(workspace,documents);
         list.setSelectionFromTop(Math.min(position, items.size() - 1), top);
         if (is("image")) {
             Button settings = button(size + "  ·  " + orientation + "  ·  " + quality, false, this::imageSettings);
@@ -217,16 +220,62 @@ final class Editor {
             body.addView(settings);
         }
         if (is("compress")) {
-            body.addView(button("Compression  ·  " + compression, false,
-                    () -> setting("Compression level", new String[]{"Low", "Medium", "High"},
-                            compression, value -> compression = value)));
-            body.addView(text("Images may lose detail. Your original stays unchanged.", 14, h.muted(), false));
+            LinearLayout levels=stack(false);
+            levels.setPadding(dp(4),dp(4),dp(4),dp(4));
+            levels.setBackground(h.ui.shape(h.surface(),-1,0));
+            for (String level:new String[]{"Low","Medium","High"}) {
+                boolean active=level.equals(compression);
+                Button segment=button(level,false,()->{ compression=level; dirty=true; show(); });
+                segment.setSelected(active);
+                segment.setBackground(h.ui.surface(active?h.accent():0,-1,false));
+                segment.setTextColor(active?h.paper():h.ink());
+                segment.setContentDescription(level+" compression");
+                weighted(levels,segment);
+            }
+            body.addView(levels,-1,-2);
+            TextView warning = text("Images may lose detail. Your original stays unchanged.",14,h.muted(),false);
+            warning.setPadding(0,dp(PageUi.GAP),0,0);
+            body.addView(warning);
         }
         String action = is("merge") ? "Merge documents" : is("image") ? "Create PDF" :
                 is("split") ? "Choose pages" : is("compress") ? "Check compression" : "Save organized PDF";
         Button submit = button(action, true, this::submit);
         enabled(submit, !is("merge") || items.size() >= 2);
-        body.addView(submit);
+        LinearLayout.LayoutParams save=new LinearLayout.LayoutParams(-1,-2);
+        save.topMargin=dp(8); body.addView(submit,save);
+    }
+
+    private void selectionToolbar(FrameLayout workspace,ListView documents) {
+        GlassBar bar=new GlassBar(h,0,()->documents);
+        bar.setPadding(dp(8),dp(4),dp(8),dp(4));
+        HorizontalScrollView scroller = new HorizontalScrollView(h);
+        scroller.setFillViewport(true);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout actions = stack(false);
+        scroller.addView(actions,-2,-2);
+        bar.addView(scroller,-1,-2);
+        String[] labels={"Rotate","Duplicate","Delete","Export"};
+        String[] glyphs={"rotate","duplicate","delete","export"};
+        for (int i=0;i<labels.length;i++) {
+            int op=i;
+            View action = h.ui.action(glyphs[i],labels[i],true,()->applySelection(op));
+            action.measure(View.MeasureSpec.UNSPECIFIED,View.MeasureSpec.UNSPECIFIED);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(action.getMeasuredWidth(),-2,1f);
+            if (i > 0) slot.setMarginStart(dp(PageUi.GAP));
+            actions.addView(action,slot);
+        }
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        p.setMargins(dp(4),0,dp(4),dp(8)); workspace.addView(bar,p);
+        documents.setClipToPadding(false);
+        bar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int space=b-t+dp(16);
+            if(documents.getPaddingBottom()!=space) documents.setPadding(0,0,0,space);
+        });
+        documents.setOnScrollListener(new AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(AbsListView view,int state) {}
+            public void onScroll(AbsListView view,int first,int visible,int total) { bar.invalidate(); }
+        });
+        if (!selectionBarVisible) h.ui.enter(bar);
     }
 
     private static String pages(int n) { return n + (n == 1 ? " page" : " pages"); }
@@ -243,7 +292,7 @@ final class Editor {
             Item item = getItem(i);
             Holder v = convert == null ? new Holder() : (Holder)convert.getTag();
             boolean active = selected.contains(item);
-            v.row.setBackground(ripple(active ? h.surface() : h.paper(), 10));
+            v.row.setBackground(h.ui.surface(active ? h.ui.alpha(h.accent(),54) : h.surface(),20,active));
             v.thumb.setImageDrawable(null);
             v.thumb.setRotation(item.rotation);
             v.thumb.setTag(item.file);
@@ -264,7 +313,7 @@ final class Editor {
             v.row.setSelected(active);
             v.title.setTextColor(active ? h.accent() : h.ink());
             v.handle.setVisibility(multi() ? View.VISIBLE : View.GONE);
-            v.handle.setText("⠿");
+
             v.handle.setContentDescription("Reorder or edit " + main);
             v.handle.setTooltipText("Drag to reorder · Tap for options");
             v.handle.setOnClickListener(w -> itemMenu(item));
@@ -276,20 +325,21 @@ final class Editor {
         final LinearLayout row = stack(false);
         final ImageView thumb = new ImageView(h);
         final TextView title = text("", 16, h.ink(), true), detail = text("", 13, h.muted(), false);
-        final Button handle = button("≡", false, () -> {});
+        final View handle = icon("handle","Reorder",()->{});
         Holder() {
             row.setTag(this);
-            row.setPadding(dp(6), dp(8), 0, dp(8));
+            row.setPadding(dp(12), dp(8), dp(8), dp(8));
             thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            thumb.setBackground(shape(h.surface(), 5));
-            row.addView(thumb, dp(52), dp(66));
+            thumb.setBackground(h.ui.shape(h.paper(),8,0));
+            thumb.setClipToOutline(true);
+            row.addView(thumb, dp(48), dp(64));
             LinearLayout names = stack(true);
-            names.setPadding(dp(13), 0, dp(4), 0);
+            names.setPadding(dp(12), 0, dp(4), 0);
             title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
             detail.setSingleLine(); detail.setEllipsize(TextUtils.TruncateAt.END);
             detail.setPadding(0, dp(3), 0, 0);
             names.addView(title); names.addView(detail); weighted(row, names);
-            handle.setTextSize(21); row.addView(handle);
+            addIcon(row,handle);
         }
     }
     /** Local system drag keeps receiving events even when the starting row scrolls off screen. */
@@ -393,7 +443,7 @@ final class Editor {
                 int index = getFirstVisiblePosition() + i;
                 row.setAlpha(index == from ? .18f : 1f);
                 float y = offset(index);
-                if (animate) row.animate().translationY(y).setDuration(125).start();
+                if (animate) row.animate().translationY(y).setDuration(190).start();
                 else { row.animate().cancel(); row.setTranslationY(y); }
             }
         }
@@ -444,8 +494,8 @@ final class Editor {
     }
 
     private void choice(String title, String[] options, Consumer<Integer> chosen) {
-        new AlertDialog.Builder(h).setTitle(title).setItems(options, (d, i) -> chosen.accept(i))
-                .setNegativeButton("Cancel", null).show();
+        new PageSheet(h).title(title).choices(options, -1, (d, i) -> chosen.accept(i))
+                .negative("Cancel", null).show();
     }
     private void itemMenu(Item item) {
         choice(is("organize") ? "Page " + (items.indexOf(item) + 1) : item.name,
@@ -467,12 +517,10 @@ final class Editor {
         });
     }
     private void input(String title, EditText edit, Runnable apply) {
-        FrameLayout frame = new FrameLayout(h);
-        frame.setPadding(dp(22), dp(6), dp(22), 0); frame.addView(edit);
-        AlertDialog d = new AlertDialog.Builder(h).setTitle(title).setView(frame)
-                .setPositiveButton("Continue", null).setNegativeButton("Cancel", null).create();
+        PageSheet d = new PageSheet(h).title(title).view(edit)
+                .positive("Continue", null).negative("Cancel", null);
         d.show();
-        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        d.getButton(PageSheet.BUTTON_POSITIVE).setOnClickListener(v -> {
             try { apply.run(); d.dismiss(); }
             catch (IllegalArgumentException ex) { edit.setError(ex.getMessage()); }
         });
@@ -494,11 +542,8 @@ final class Editor {
         if (from.isEmpty()) return;
         checkpoint(to); items.clear(); items.addAll(from.removeLast()); selected.clear(); dirty = true; show();
     }
-    private void actions() {
-        choice(selected.size() + " selected", new String[]{"Rotate clockwise", "Duplicate", "Delete",
-                "Extract to PDF", "Select all", "Clear selection"}, i -> {
-            if (i == 5) { selected.clear(); show(); return; }
-            if (i == 4) { selected.addAll(items); show(); return; }
+    private void applySelection(int i) {
+            if (selected.isEmpty()) return;
             if (i == 3) { exportPages(true); return; }
             if (i == 1 && items.size() + selected.size() > LIMIT) { h.error("Organize up to 10,000 pages at a time."); return; }
             change();
@@ -513,7 +558,6 @@ final class Editor {
                 }
             }
             items.clear(); items.addAll(updated); selected.clear(); selected.addAll(nextSelection); show();
-        });
     }
 
     private void pick(boolean wantImages) {
@@ -561,16 +605,16 @@ final class Editor {
         });
     }
     private void setting(String label, String[] options, String current, Consumer<String> update) {
-        new AlertDialog.Builder(h).setTitle(label).setSingleChoiceItems(options, Arrays.asList(options).indexOf(current), (d,i) -> {
+        new PageSheet(h).title(label).choices(options, Arrays.asList(options).indexOf(current), (d,i) -> {
             d.dismiss(); update.accept(options[i]); dirty = true; show();
-        }).setNegativeButton("Cancel", null).show();
+        }).negative("Cancel", null).show();
     }
     private void preview(Item item) {
         if (is("image")) {
             h.work("Opening image", () -> ImageEngine.thumbnail(item.file, 1500), bitmap -> {
                 ImageView iv = new ImageView(h); iv.setImageBitmap(bitmap); iv.setAdjustViewBounds(true);
                 iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                new AlertDialog.Builder(h).setTitle(item.name).setView(iv).setPositiveButton("Close", null).show();
+                new PageSheet(h).title(item.name).view(iv).positive("Close", null).show();
             });
         } else if (is("organize")) {
             List<PdfEngine.Page> one = Collections.singletonList(item.pageRef(item.page));
@@ -614,16 +658,16 @@ final class Editor {
         long before = source.file.length(), after = output.length();
         if (after >= before) {
             output.delete();
-            new AlertDialog.Builder(h).setTitle("Already compact").setMessage(
+            new PageSheet(h).title("Already compact").message(
                     "Original and result: " + bytes(before) + ". Saved 0 B (0%).")
-                    .setPositiveButton("Done", null).show(); return;
+                    .positive("Done", null).show(); return;
         }
-        new AlertDialog.Builder(h).setTitle("Save " + bytes(before - after))
-                .setMessage(bytes(before) + " → " + bytes(after) + "\n" +
+        new PageSheet(h).title("Save " + bytes(before - after))
+                .message(bytes(before) + " → " + bytes(after) + "\n" +
                         (100d * (before-after)/before < .1 ? "<0.1% smaller" :
                                 String.format(Locale.getDefault(), "%.1f%% smaller", 100d * (before-after)/before)))
-                .setPositiveButton("Save PDF", (d,w) -> save(output, base(source.name) + "-compact.pdf", true))
-                .setNegativeButton("Cancel", (d,w) -> output.delete()).setOnCancelListener(d -> output.delete()).show();
+                .positive("Save PDF", (d,w) -> save(output, base(source.name) + "-compact.pdf", true))
+                .negative("Cancel", (d,w) -> output.delete()).onCancel(d -> output.delete()).show();
     }
     private void exportPages(boolean onlySelected) {
         List<PdfEngine.Page> plan = new ArrayList<>();
@@ -660,14 +704,17 @@ final class Editor {
         Item source = items.get(0);
         TextView detail = text(groups.size() == 1 ? "1 PDF  ·  Tap to preview" :
                 groups.size() + " PDFs in a ZIP  ·  Tap a range to preview", 14, h.muted(), false);
-        detail.setPadding(dp(6), dp(4), dp(6), dp(12)); body.addView(detail);
+        detail.setPadding(0, dp(8), 0, dp(12)); body.addView(detail);
         ListView outputs = new ListView(h);
+        outputs.setDivider(new ColorDrawable(h.paper()));
+        outputs.setDividerHeight(dp(PageUi.GAP));
         outputs.setAdapter(new BaseAdapter() {
             public int getCount() { return groups.size(); }
             public Object getItem(int i) { return groups.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View convert, ViewGroup parent) {
                 Holder v = convert == null ? new Holder() : (Holder)convert.getTag();
+                v.row.setBackground(h.ui.surface(h.surface(),20,false));
                 SplitPlan group = groups.get(i);
                 v.handle.setVisibility(View.GONE); v.title.setText(group.label());
                 v.detail.setText(groupName(i)); v.thumb.setImageDrawable(null);
@@ -678,7 +725,9 @@ final class Editor {
             }
         });
         body.addView(outputs, new LinearLayout.LayoutParams(-1,0,1));
-        body.addView(button(groups.size() == 1 ? "Save PDF" : "Save ZIP", true, () -> exportSplit(source)));
+        LinearLayout.LayoutParams save = new LinearLayout.LayoutParams(-1,-2);
+        save.topMargin = dp(PageUi.GAP);
+        body.addView(button(groups.size() == 1 ? "Save PDF" : "Save ZIP", true, () -> exportSplit(source)),save);
     }
     private static String groupName(int i) { return String.format(Locale.ROOT, "Part-%04d.pdf", i + 1); }
     private List<PdfEngine.Page> range(Item source, SplitPlan group) {
@@ -723,8 +772,8 @@ final class Editor {
     boolean back() {
         if (groups != null) { groups = null; show(); return true; }
         if (!dirty) return false;
-        new AlertDialog.Builder(h).setTitle("Leave this edit?").setMessage("Unsaved changes in this session will be discarded.")
-                .setNegativeButton("Keep editing", null).setPositiveButton("Leave", (d,w) -> h.home()).show(); return true;
+        new PageSheet(h).title("Leave this edit?").message("Unsaved changes in this session will be discarded.")
+                .negative("Keep editing", null).positive("Leave", (d,w) -> h.home()).show(); return true;
     }
     void close() { closed = true; images.shutdownNow(); imageRequests.clear(); imageCache.evictAll(); previews.close(); }
 }
