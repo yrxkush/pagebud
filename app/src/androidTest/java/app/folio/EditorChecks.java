@@ -38,6 +38,7 @@ public final class EditorChecks extends Instrumentation {
             if (only==null || only.equals("organize")) organize();
             if (only==null || only.equals("split")) split();
             if (only==null || only.equals("compress")) compress();
+            if (only==null || only.equals("jpeg-pair")) checkJpegPair();
             if (only==null || only.equals("drag-merge")) dragMerge();
             if (only==null || only.equals("drag-image")) dragImages();
             if (only==null || only.equals("drag-pages")) dragPages();
@@ -365,6 +366,49 @@ public final class EditorChecks extends Instrumentation {
         } finally { archive.delete(); }
         pass("review and export individual split PDFs in ZIP");
     }
+    private void checkJpegPair() throws Exception {
+        File directory = java.nio.file.Files.createTempDirectory(activity.getCacheDir().toPath(), "jpeg-test").toFile();
+        File source = new File(directory, "pages.pdf");
+        try (PreviewLoader renderer = new PreviewLoader(activity)) {
+            try (InputStream in = getContext().getAssets().open("a.pdf")) {
+                java.nio.file.Files.copy(in, source.toPath());
+            }
+            PdfEngine.PageImage[] targets = new PdfEngine.PageImage[2];
+            byte[][] expected = new byte[2][];
+            for (int i = 0; i < targets.length; i++) {
+                File jpeg = File.createTempFile("page", ".jpg", directory);
+                float[] box = {0, 0, 0, 0, 0, 0, 600 + i * 40, 840, 0, 1};
+                targets[i] = new PdfEngine.PageImage(box, PdfEngine.Level.MEDIUM, jpeg);
+                renderer.renderJpeg(source, i, 60, new PdfEngine.PageImage[]{targets[i]});
+                expected[i] = java.nio.file.Files.readAllBytes(jpeg.toPath());
+                check(expected[i].length > 0, "Empty page JPEG");
+                java.nio.file.Files.write(jpeg.toPath(), new byte[0]);
+            }
+            long single = 0, paired = 0;
+            for (int run = 0; run < 8; run++) {
+                for (int stage = 0; stage < 2; stage++) {
+                    long start = SystemClock.elapsedRealtimeNanos();
+                    if ((run + stage) % 2 == 0) {
+                        renderer.renderJpeg(source, 0, 60, targets);
+                        paired += SystemClock.elapsedRealtimeNanos() - start;
+                    } else {
+                        for (int i = 0; i < targets.length; i++)
+                            renderer.renderJpeg(source, i, 60, new PdfEngine.PageImage[]{targets[i]});
+                        single += SystemClock.elapsedRealtimeNanos() - start;
+                    }
+                    for (int i = 0; i < targets.length; i++)
+                        check(Arrays.equals(expected[i], java.nio.file.Files.readAllBytes(targets[i].jpeg.toPath())),
+                                "Page JPEG bytes changed for page " + i);
+                }
+            }
+            pass("identical JPEGs for 16 pages, single " + single / 1000000 + " ms, paired " + paired / 1000000 + " ms");
+        } finally {
+            File[] files = directory.listFiles();
+            if (files != null) for (File file : files) file.delete();
+            directory.delete();
+        }
+    }
+
     private void compress() throws Exception {
         fresh("Compress PDF");pick("Choose PDF","a.pdf");click("Check compression");
         File compressed=exported("Save PDF",".pdf");

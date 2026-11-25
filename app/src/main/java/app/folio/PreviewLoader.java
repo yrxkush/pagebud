@@ -105,7 +105,7 @@ public final class PreviewLoader implements Closeable {
 
     // Worker-thread compression path. Only file descriptors cross Binder, so a
     // print-resolution page never shares the preview cache or the app's bitmap heap.
-    void renderJpeg(File source, int page, int width, int height, int quality, File jpeg) throws IOException {
+    void renderJpeg(File source, int page, int quality, PdfEngine.PageImage[] images) throws IOException {
         try {
             if (!connected.await(8, TimeUnit.SECONDS)) throw new IOException("Renderer unavailable.");
         } catch (InterruptedException cancelled) {
@@ -115,17 +115,21 @@ public final class PreviewLoader implements Closeable {
         IBinder endpoint = remote;
         if (closed || endpoint == null) throw new IOException("Renderer unavailable.");
         Parcel request = Parcel.obtain(), reply = Parcel.obtain();
-        try (ParcelFileDescriptor input = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY);
-             ParcelFileDescriptor output = ParcelFileDescriptor.open(jpeg,
-                     ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_TRUNCATE)) {
+        try (ParcelFileDescriptor input = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)) {
             request.writeInterfaceToken(RenderService.PROTOCOL);
             request.writeString(source.getAbsolutePath());
             request.writeInt(page);
-            request.writeInt(width);
+            request.writeInt(images.length);
             input.writeToParcel(request, 0);
-            request.writeInt(height);
             request.writeInt(quality);
-            output.writeToParcel(request, 0);
+            for (PdfEngine.PageImage image : images) {
+                request.writeInt(image.width);
+                request.writeInt(image.height);
+                try (ParcelFileDescriptor output = ParcelFileDescriptor.open(image.jpeg,
+                        ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_TRUNCATE)) {
+                    output.writeToParcel(request, 0);
+                }
+            }
             if (!endpoint.transact(RenderService.PAGE_JPEG, request, reply, 0) || reply.readInt() != 0)
                 throw new IOException("Could not render this page at the selected DPI.");
         } catch (android.os.RemoteException stopped) {

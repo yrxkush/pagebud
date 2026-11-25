@@ -794,6 +794,10 @@ public final class PdfEngine {
             report.skip("survey limit", survey.images.size());
             return;
         }
+        // Equal streams must have equal encoded lengths. Most scans have a distinct
+        // length on each page, so only read and hash bytes when lengths collide.
+        Map<Long,COSStream> firstByLength = new HashMap<>();
+        Set<Long> indexedLengths = new HashSet<>();
         Map<List<Object>,COSStream> unique = new HashMap<>();
         byte[] buffer = new byte[32768];
         int done = 0;
@@ -809,8 +813,13 @@ public final class PdfEngine {
             } catch (IOException | RuntimeException unsupported) {
                 best = use.skip(original, "codec error");
             }
-            COSStream duplicate = unique.putIfAbsent(imageKey(best, buffer), best);
-            if (duplicate != null) best = duplicate;
+            long length = best.getLength();
+            COSStream first = firstByLength.putIfAbsent(length, best);
+            if (first != null) {
+                if (indexedLengths.add(length)) unique.put(imageKey(first, buffer), first);
+                COSStream duplicate = unique.putIfAbsent(imageKey(best, buffer), best);
+                if (duplicate != null) best = duplicate;
+            }
             if (best == original) {
                 report.skip(use.skipReason, 1);
                 continue;
@@ -867,7 +876,24 @@ public final class PdfEngine {
     }
 
     interface PageJpeg {
-        void render(File source, int page, int width, int height, int quality, File jpeg) throws IOException;
+        void render(File source, int first, int quality, PageImage[] images) throws IOException;
+    }
+
+    static final class PageImage {
+        final float w, h;
+        final int width, height;
+        final File jpeg;
+
+        PageImage(float[] box, Level level, File jpeg) throws IOException {
+            float cropWidth = (box[6] - box[4]) * box[9], cropHeight = (box[7] - box[5]) * box[9];
+            boolean rotated = (int)box[8] % 180 != 0;
+            w = rotated ? cropHeight : cropWidth;
+            h = rotated ? cropWidth : cropHeight;
+            width = (int)Math.ceil(w * level.dpi / 72d);
+            height = (int)Math.ceil(h * level.dpi / 72d);
+            if (width <= 0 || height <= 0) throw new IOException("Invalid page dimensions.");
+            this.jpeg = jpeg;
+        }
     }
 
     static final class CompressionResult {
@@ -973,23 +999,25 @@ public final class PdfEngine {
     private static void tryPageImages(File source, File normal, List<float[]> pages, Level level, PageJpeg render,
                                       File jpeg, Progress progress, CompressionResult report) throws IOException {
         File candidate = File.createTempFile("scan-", ".pdf", normal.getAbsoluteFile().getParentFile());
+        File second = null;
         try {
+            second = File.createTempFile("page-", ".jpg", candidate.getParentFile());
             try (PDDocument rebuilt = new PDDocument(scratch(candidate))) {
-                for (int i = 0; i < pages.size(); i++) {
-                    check(progress, i, pages.size());
-                    float[] box = pages.get(i);
-                    float w = (box[6] - box[4]) * box[9], h = (box[7] - box[5]) * box[9];
-                    if ((int)box[8] % 180 != 0) { float swap = w; w = h; h = swap; }
-                    int width = (int)Math.ceil(w * level.dpi / 72d), height = (int)Math.ceil(h * level.dpi / 72d);
-                    if (width <= 0 || height <= 0) throw new IOException("Invalid page dimensions.");
-                    render.render(source, i, width, height, level.quality, jpeg);
-                    PDPage page = new PDPage(new PDRectangle(w, h));
-                    rebuilt.addPage(page);
-                    try (InputStream in = new BufferedInputStream(new FileInputStream(jpeg));
-                         PDPageContentStream content = new PDPageContentStream(rebuilt, page)) {
-                        PDImageXObject image = new PDImageXObject(rebuilt, in, COSName.DCT_DECODE,
-                                width, height, 8, PDDeviceRGB.INSTANCE);
-                        content.drawImage(image, 0, 0, w, h);
+                for (int first = 0; first < pages.size(); first += 2) {
+                    check(progress, first, pages.size());
+                    PageImage[] images = new PageImage[Math.min(2, pages.size() - first)];
+                    for (int i = 0; i < images.length; i++)
+                        images[i] = new PageImage(pages.get(first + i), level, i == 0 ? jpeg : second);
+                    render.render(source, first, level.quality, images);
+                    for (PageImage image : images) {
+                        PDPage page = new PDPage(new PDRectangle(image.w, image.h));
+                        rebuilt.addPage(page);
+                        try (InputStream in = new BufferedInputStream(new FileInputStream(image.jpeg));
+                             PDPageContentStream content = new PDPageContentStream(rebuilt, page)) {
+                            PDImageXObject object = new PDImageXObject(rebuilt, in, COSName.DCT_DECODE,
+                                    image.width, image.height, 8, PDDeviceRGB.INSTANCE);
+                            content.drawImage(object, 0, 0, image.w, image.h);
+                        }
                     }
                 }
                 rebuilt.save(candidate);
@@ -1004,6 +1032,7 @@ public final class PdfEngine {
         } catch (IOException | RuntimeException unavailable) {
             report.fallback = " · page JPEG unavailable";
         } finally {
+            if (second != null) second.delete();
             candidate.delete();
         }
     }

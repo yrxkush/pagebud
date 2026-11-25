@@ -1,5 +1,6 @@
 package app.folio;
 
+import android.app.ActivityManager;
 import android.app.Service;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -9,7 +10,13 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
+import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +27,7 @@ public final class RenderService extends Service {
     static final int REQUEST = IBinder.FIRST_CALL_TRANSACTION;
     static final int PAGE_JPEG = REQUEST + 1;
     static final int MAX_WIDTH = 2304;
+    private final ExecutorService encoder = Executors.newSingleThreadExecutor();
     private PdfRenderer document;
     private String documentToken;
     private final ScheduledThreadPoolExecutor watchdog = new ScheduledThreadPoolExecutor(1);
@@ -35,26 +43,28 @@ public final class RenderService extends Service {
             request.enforceInterface(PROTOCOL);
             synchronized (RenderService.this) {
                 // An unresponsive native parser cannot be interrupted safely in place.
+                String token = request.readString();
+                int index = request.readInt();
+                int widthOrCount = request.readInt();
+                boolean pair = code == PAGE_JPEG && widthOrCount == 2;
                 ScheduledFuture<?> deadline = watchdog.schedule(
-                    () -> android.os.Process.killProcess(android.os.Process.myPid()), 45, TimeUnit.SECONDS);
+                    () -> android.os.Process.killProcess(android.os.Process.myPid()), pair ? 90 : 45, TimeUnit.SECONDS);
                 try {
-                    String token = request.readString();
-                    int index = request.readInt();
-                    int width = request.readInt();
                     ParcelFileDescriptor input = ParcelFileDescriptor.CREATOR.createFromParcel(request);
                     load(token, input);
                     if (code == PAGE_JPEG) {
-                        int height = request.readInt(), quality = request.readInt();
-                        try (ParcelFileDescriptor.AutoCloseOutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(
-                                ParcelFileDescriptor.CREATOR.createFromParcel(request))) {
-                            renderJpeg(index, width, height, quality, out);
+                        if (widthOrCount != 1 && !pair) throw new IOException("Invalid page batch.");
+                        int quality = request.readInt();
+                        try (JpegTarget first = new JpegTarget(request);
+                             JpegTarget second = pair ? new JpegTarget(request) : null) {
+                            renderJpegs(index, quality, first, second);
                         }
                         reply.writeInt(0);
                     } else if (index == -1) {
                         reply.writeInt(0);
                         reply.writeInt(document.getPageCount());
                     } else {
-                        render(index, width, reply);
+                        render(index, widthOrCount, reply);
                     }
                 } catch (SecurityException denied) {
                     reply.writeInt(1);
@@ -80,20 +90,84 @@ public final class RenderService extends Service {
         }
     }
 
-    private void renderJpeg(int index, int width, int height, int quality, java.io.OutputStream out) throws IOException {
-        long pixelLimit = Math.min(12_000_000L, Runtime.getRuntime().maxMemory() / 16);
-        if (width < 1 || height < 1 || (long)width * height > pixelLimit)
-            throw new IOException("Page exceeds the render memory budget.");
-        try (PdfRenderer.Page page = document.openPage(index)) {
-            Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    private static final class JpegTarget implements Closeable {
+        final int width, height;
+        final BufferedOutputStream out;
+
+        JpegTarget(Parcel request) {
+            width = request.readInt();
+            height = request.readInt();
+            out = new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(
+                    ParcelFileDescriptor.CREATOR.createFromParcel(request)));
+        }
+
+        long pixels() { return (long) width * height; }
+
+        void encode(Bitmap bitmap, int quality) throws IOException {
             try {
-                bitmap.eraseColor(Color.WHITE);
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out))
                     throw new IOException("Could not encode page.");
             } finally {
                 bitmap.recycle();
             }
+        }
+
+        @Override public void close() throws IOException { out.close(); }
+    }
+
+    private Bitmap printPage(int index, JpegTarget target) throws IOException {
+        long limit = Math.min(12_000_000L, Runtime.getRuntime().maxMemory() / 16);
+        if (target.width < 1 || target.height < 1 || target.pixels() > limit)
+            throw new IOException("Page exceeds the render memory budget.");
+        try (PdfRenderer.Page page = document.openPage(index)) {
+            Bitmap bitmap = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888);
+            try {
+                bitmap.eraseColor(Color.WHITE);
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                return bitmap;
+            } catch (RuntimeException | Error failure) {
+                bitmap.recycle();
+                throw failure;
+            }
+        }
+    }
+
+    private void renderJpegs(int index, int quality, JpegTarget first, JpegTarget second) throws IOException {
+        Bitmap bitmap = printPage(index, first);
+        long limit = Math.min(12_000_000L, Runtime.getRuntime().maxMemory() / 16);
+        ActivityManager memory = getSystemService(ActivityManager.class);
+        if (second == null || first.pixels() + second.pixels() > limit ||
+                Runtime.getRuntime().availableProcessors() < 2 || memory == null || memory.isLowRamDevice()) {
+            first.encode(bitmap, quality);
+            if (second != null) second.encode(printPage(index + 1, second), quality);
+            return;
+        }
+
+        // PdfRenderer is accessed by one thread. Only JPEG encoding overlaps the next render.
+        Future<Void> encoding = encoder.submit(() -> {
+            first.encode(bitmap, quality);
+            return null;
+        });
+        Bitmap next = null;
+        try {
+            try {
+                next = printPage(index + 1, second);
+            } catch (OutOfMemoryError pressure) {
+                // Retry once the encoder releases the first bitmap.
+            } finally {
+                try {
+                    encoding.get();
+                } catch (ExecutionException failure) {
+                    throw new IOException("Could not encode page.", failure.getCause());
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Renderer interrupted.", stopped);
+                }
+            }
+            if (next == null) next = printPage(index + 1, second);
+            second.encode(next, quality);
+        } finally {
+            if (next != null && !next.isRecycled()) next.recycle();
         }
     }
 
@@ -134,6 +208,7 @@ public final class RenderService extends Service {
     @Override public IBinder onBind(Intent intent) { return endpoint; }
     @Override public void onDestroy() {
         closeDocument();
+        encoder.shutdown();
         watchdog.shutdownNow();
         super.onDestroy();
     }
