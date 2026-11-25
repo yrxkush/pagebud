@@ -1,6 +1,15 @@
 name: Build debug APK
 on:
   push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/debug-apk.yml'
   pull_request:
   workflow_dispatch:
 
