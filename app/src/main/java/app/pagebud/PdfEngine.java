@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import com.tom_roush.pdfbox.cos.*;
 import com.tom_roush.pdfbox.io.MemoryUsageSetting;

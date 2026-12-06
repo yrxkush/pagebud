@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.app.Dialog;
 import android.content.DialogInterface;
@@ -16,7 +16,7 @@ final class PageSheet extends Dialog {
     private final java.util.function.Consumer<Boolean> blurListener = this::styleWindow;
 
     PageSheet(MainActivity host) {
-        super(host, R.style.FolioSheet);
+        super(host, R.style.PagebudSheet);
         h = host;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         content = new LinearLayout(h);

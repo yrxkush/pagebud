@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.app.ActivityManager;
 import android.app.Service;
@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 
 /** PDFium runs in a permissionless isolated process; the caller grants a read-only descriptor. */
 public final class RenderService extends Service {
-    static final String PROTOCOL = "app.folio.preview.v1";
+    static final String PROTOCOL = "app.pagebud.preview.v1";
     static final int REQUEST = IBinder.FIRST_CALL_TRANSACTION;
     static final int PAGE_JPEG = REQUEST + 1;
     static final int PAGE_IMAGE = REQUEST + 2, CONTENT_BOUNDS = REQUEST + 3;

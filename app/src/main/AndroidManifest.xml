@@ -3,7 +3,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application android:allowBackup="false" android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="false"
-        android:label="Pagebud" android:icon="@drawable/folio_mark" android:theme="@style/FolioTheme"
+        android:label="Pagebud" android:icon="@drawable/pagebud_mark" android:theme="@style/PagebudTheme"
         android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:windowSoftInputMode="adjustResize">

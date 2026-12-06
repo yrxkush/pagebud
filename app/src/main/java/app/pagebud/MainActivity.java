@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.app.Activity;
 
@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         black = theme == 3;
         dark = black || theme == 2 || (theme == 0 &&
             (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
-        setTheme(black ? R.style.FolioAmoled : dark ? R.style.FolioDark : R.style.FolioLight);
+        setTheme(black ? R.style.PagebudAmoled : dark ? R.style.PagebudDark : R.style.PagebudLight);
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         LinearLayout page = ui.column(620,true);
         container.addView(page,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
         LinearLayout brand = new LinearLayout(this); brand.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.folio_mark); brand.addView(logo,sized(32,32));
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.pagebud_mark); brand.addView(logo,sized(32,32));
         TextView name=label("Pagebud",23,ink(),"sans-serif-medium"); name.setLetterSpacing(-0.04f);
         LinearLayout.LayoutParams brandText = new LinearLayout.LayoutParams(0,-2,1); brandText.leftMargin=dp(10); brand.addView(name,brandText);
         brand.addView(ui.action("theme","Appearance",false,this::appearance),sized(48,48));

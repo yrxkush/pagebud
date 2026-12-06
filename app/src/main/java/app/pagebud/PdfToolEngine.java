@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.content.res.AssetManager;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;

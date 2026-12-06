@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.content.*;
 import android.database.*;
@@ -13,7 +13,7 @@ public final class FixtureProvider extends ContentProvider {
     private void allowed() {
         if (Binder.getCallingUid() == android.os.Process.myUid()) return;
         String[] packages = getContext().getPackageManager().getPackagesForUid(Binder.getCallingUid());
-        if (packages != null) for (String p : packages) if (p.equals("app.folio.debug")) return;
+        if (packages != null) for (String p : packages) if (p.equals("app.pagebud.debug")) return;
         throw new SecurityException();
     }
     private String name(Uri uri) {

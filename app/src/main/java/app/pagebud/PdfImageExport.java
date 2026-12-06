@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.graphics.BitmapFactory;
 import java.io.*;

@@ -1,39 +1,53 @@
+import com.android.build.api.variant.FilterConfiguration
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
 
-val releaseKey = providers.environmentVariable("FOLIO_SIGNING_STORE")
+val releaseAbis = listOf("arm64-v8a", "armeabi-v7a")
+val releaseSigning = providers.fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+    .asText.orNull?.let { text -> Properties().apply { load(text.reader()) } }
+
 android {
-    namespace = "app.folio"
+    namespace = "app.pagebud"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.folio"
-        providers.gradleProperty("pagebudAbi").orNull?.let { abi ->
-            require(abi in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86"))
-            ndk.abiFilters.add(abi)
-        }
+        applicationId = "app.pagebud"
         minSdk = 26
         targetSdk = 35
         versionCode = 4
         versionName = "1.2.0"
-        testInstrumentationRunner = "app.folio.EditorChecks"
+        testInstrumentationRunner = "app.pagebud.EditorChecks"
     }
-    if (releaseKey.isPresent) {
-        signingConfigs.create("folioRelease") {
-            storeFile = file(releaseKey.get())
-            storePassword = providers.environmentVariable("FOLIO_SIGNING_PASSWORD").get()
-            keyAlias = "folio"
-            keyPassword = storePassword
+    releaseSigning?.let { properties ->
+        signingConfigs.create("release") {
+            storeFile = rootProject.file(properties.getProperty("storeFile"))
+            storeType = properties.getProperty("storeType")
+            storePassword = properties.getProperty("storePassword")
+            keyAlias = properties.getProperty("keyAlias")
+            keyPassword = properties.getProperty("keyPassword")
         }
     }
     buildTypes {
         release {
-            if (releaseKey.isPresent) signingConfig = signingConfigs.getByName("folioRelease")
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*(releaseAbis + listOf("x86", "x86_64")).toTypedArray())
+            isUniversalApk = true
         }
     }
     compileOptions {
@@ -41,9 +55,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
     packaging {
-        // The standalone APK serves all four ABIs. Extract only the device ABI on install.
+        // Compress the native libraries in each standalone APK.
         jniLibs.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/DEPENDENCIES")
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.outputs.forEach { output ->
+            output.enabled.set(output.filters.any {
+                it.filterType == FilterConfiguration.FilterType.ABI && it.identifier in releaseAbis
+            })
+        }
+    }
+    onVariants(selector().withBuildType("debug")) { variant ->
+        // Keep the existing universal APK for development, including x86 emulators.
+        variant.outputs.forEach { output -> output.enabled.set(output.filters.isEmpty()) }
     }
 }
 

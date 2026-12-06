@@ -14,20 +14,43 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check for an existing release APK
+        id: existing-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          has_apk=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -rs --arg tag "$RELEASE_TAG" '
+              any(.[][]; .tag_name == $tag and .draft == false and
+                any(.assets[]; .name == "Pagebud.apk" and .state == "uploaded"))
+            ')
+          echo "has-apk=$has_apk" >> "$GITHUB_OUTPUT"
+          if [[ "$has_apk" == true ]]; then
+            echo "The published release already has Pagebud.apk."
+          fi
       - uses: actions/checkout@v4.2.2
+        if: steps.existing-release.outputs.has-apk != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-java@v4.7.1
+        if: steps.existing-release.outputs.has-apk != 'true'
         with:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
+        if: steps.existing-release.outputs.has-apk != 'true'
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - name: Build debug APK
+        if: steps.existing-release.outputs.has-apk != 'true'
         run: bash ./gradlew --no-daemon :app:assembleDebug
       - name: Prepare release asset
-        run: cp app/build/outputs/apk/debug/app-debug.apk Pagebud.apk
+        if: steps.existing-release.outputs.has-apk != 'true'
+        run: cp app/build/outputs/apk/debug/app-universal-debug.apk Pagebud.apk
       - name: Publish GitHub Release
+        if: steps.existing-release.outputs.has-apk != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

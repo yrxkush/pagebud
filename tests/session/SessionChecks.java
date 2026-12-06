@@ -1,11 +1,11 @@
-package app.folio;
+package app.pagebud;
 
 import java.io.*;
 import java.nio.file.Files;
 
 public final class SessionChecks {
     public static void main(String[] args) throws Exception {
-        File root = Files.createTempDirectory("folio-session-check-").toFile();
+        File root = Files.createTempDirectory("pagebud-session-check-").toFile();
         SessionFiles a = new SessionFiles(root);
         File input = a.file(".pdf");
         Files.write(input.toPath(), new byte[] {1,2,3});

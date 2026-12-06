@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 /** Analyze only continuous runs of confident, sharp, well-framed observations. */
 final class ScanTracker {

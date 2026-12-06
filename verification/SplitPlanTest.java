@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import java.util.List;
 

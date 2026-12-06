@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.graphics.Rect;
 import android.os.SystemClock;

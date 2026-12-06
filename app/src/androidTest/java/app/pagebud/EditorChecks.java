@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.app.*;
 import android.content.*;
@@ -18,7 +18,7 @@ import java.util.zip.*;
 public final class EditorChecks extends Instrumentation {
     private MainActivity activity;
     private final List<String> passed = new ArrayList<>();
-    private static final String AUTH = "content://app.folio.debug.test.fixtures/";
+    private static final String AUTH = "content://app.pagebud.debug.test.fixtures/";
     private String only,theme;
     private String lastOutput;
     @Override public void onCreate(Bundle b) { super.onCreate(b); only=b==null?null:b.getString("tool"); theme=b==null?null:b.getString("theme");start(); }
@@ -75,13 +75,13 @@ public final class EditorChecks extends Instrumentation {
             check(!passed.isEmpty(),"Unknown tool test "+only);
             result.putString("stream", "\nPASS " + passed + "\n"); finish(Activity.RESULT_OK,result);
         } catch (Throwable e) {
-            Log.e("FolioChecks","Failure",e);
+            Log.e("PagebudChecks","Failure",e);
             result.putString("stream","\nCompleted " + passed + "\n" + Log.getStackTraceString(e));
             finish(Activity.RESULT_CANCELED,result);
         }
     }
     private static void check(boolean ok,String message) { if (!ok) throw new AssertionError(message); }
-    private void pass(String name) { passed.add(name); Log.i("FolioChecks","PASS " + name); }
+    private void pass(String name) { passed.add(name); Log.i("PagebudChecks","PASS " + name); }
     private static Uri uri(String name) { return Uri.parse(AUTH + name); }
     private void fresh(String tool) {
         runOnMainSync(() -> activity.home());
@@ -141,7 +141,7 @@ public final class EditorChecks extends Instrumentation {
         }
     }
     private void click(String text) {
-        Log.i("FolioChecks","Click " + text);
+        Log.i("PagebudChecks","Click " + text);
         long end=SystemClock.uptimeMillis()+45000;
         while(SystemClock.uptimeMillis()<end) {
             boolean[] handled={false};

@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.graphics.Bitmap;
 import android.graphics.pdf.PdfRenderer;

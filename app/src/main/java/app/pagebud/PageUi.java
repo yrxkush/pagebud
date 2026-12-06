@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.animation.ValueAnimator;
 import android.content.res.ColorStateList;

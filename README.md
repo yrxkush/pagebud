@@ -2,13 +2,11 @@
 <p align="center">An offline PDF toolbox for Android — merge, organize, split and convert on your device.</p>
 
 <p align="center">
-  <a href="https://github.com/yrxkush/pagebud/releases/latest"><img src="https://img.shields.io/github/v/release/yrxkush/pagebud" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&amp;logoColor=white" alt="Android 8.0 or later, API 26">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue" alt="Apache-2.0 license"></a>
-  <a href="https://github.com/yrxkush/pagebud/actions/workflows/debug-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/yrxkush/pagebud/debug-apk.yml?label=debug%20APK" alt="Debug APK build status"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/yrxkush/pagebud/releases/latest/download/Pagebud.apk"><img src="https://img.shields.io/github/v/release/yrxkush/pagebud?label=Download%20APK&amp;color=2EA043&amp;style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download the latest released Pagebud APK"></a>
+  <a href="https://github.com/yrxkush/pagebud/releases/latest/download/Pagebud.apk"><img src="https://img.shields.io/badge/Download%20APK-2EA043?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download the latest released Pagebud APK"></a>
 </p>
 
 ## Overview
@@ -54,8 +52,8 @@ Pagebud processes documents locally without an upload service or account. Struct
 
 Requires **Android 8.0 or later (API 26)**.
 
-1. Download **Pagebud.apk** using the button above or from [GitHub Releases](https://github.com/yrxkush/pagebud/releases).
-2. **Uninstall older Pagebud installations first.** These downloads are debug-signed builds, and signing keys can differ between workflow runs, preventing an in-place update. Save any work you need before uninstalling.
+1. Download **Pagebud.apk** using the button above or choose a device-specific build from [GitHub Releases](https://github.com/yrxkush/pagebud/releases). Choose ARM64 for 64-bit ARM phones and ARMv7 for 32-bit ARM phones. For a private repository, sign in with an account that has access.
+2. Save any documents you still need from older or debug builds. Android installs the signed `app.pagebud` release separately from builds with a different package ID. Future releases with the same package ID and signing key can update it in place.
 3. Open the APK on your device. If prompted, enable **Install unknown apps** (unknown sources) for the browser or file manager opening it.
 4. Complete installation. You can turn that installation permission off afterward.
 
@@ -71,11 +69,17 @@ cd pagebud
 ./gradlew --no-daemon :app:assembleDebug
 ```
 
-For a smaller standalone APK for an arm64 device, add `-PpagebudAbi=arm64-v8a` to the build command. The default APK includes all four Android ABIs.
-
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The first build needs internet access to download dependencies.
+The universal debug APK is written to `app/build/outputs/apk/debug/app-universal-debug.apk` and includes the ARM and x86 architectures. The first build needs internet access to download dependencies.
 
 The [debug APK workflow](.github/workflows/debug-apk.yml) also provides a `Pagebud-debug` artifact. The [release workflow](.github/workflows/release.yml) builds a debug APK when a `v*` tag is pushed and publishes it as `Pagebud.apk` on a GitHub Release.
+
+For a signed production build, create a local, ignored `keystore.properties` at the repository root. Set `storeFile` to the path of your release keystore, then set `storeType`, `storePassword`, `keyAlias` and `keyPassword` to match the key. Keep a secure backup of the key and passwords.
+
+```sh
+bash scripts/local-build.sh
+```
+
+The script verifies the signatures and writes standalone ARM64 and ARMv7 release APKs under `builds/`. Production builds use R8 and Android resource shrinking.
 
 ## Tech stack
 
@@ -92,7 +96,7 @@ See [Dependencies](DEPENDENCIES.md) for versions and third-party licenses.
 
 | Path | Purpose |
 |---|---|
-| `app/src/main/java/app/folio/` | Interface, PDF and image engines, viewer, rendering service and session storage |
+| `app/src/main/java/app/pagebud/` | Interface, PDF and image engines, viewer, rendering service and session storage |
 | `app/src/main/res/` | Themes and drawable resources |
 | `app/src/main/AndroidManifest.xml` | App components and file-opening intent filters |
 | `app/src/androidTest/` | On-device checks and synthetic fixtures |

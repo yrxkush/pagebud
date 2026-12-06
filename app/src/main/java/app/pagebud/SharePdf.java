@@ -1,4 +1,4 @@
-package app.folio;
+package app.pagebud;
 
 import android.content.ClipData;
 import android.content.ContentProvider;
@@ -42,7 +42,7 @@ public final class SharePdf extends ContentProvider {
 
     @Override public boolean onCreate() {
         Context c = getContext();
-        if (c != null) new Thread(() -> sweep(c), "folio-share-cleanup").start();
+        if (c != null) new Thread(() -> sweep(c), "pagebud-share-cleanup").start();
         return true;
     }
 
