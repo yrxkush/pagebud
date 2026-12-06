@@ -473,7 +473,6 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
                     replace = -1;
                     liveScreen();
                 });
-        action(bar, "export", "Save", this::exportOptions);
         action(
                 bar,
                 "next",
@@ -484,6 +483,9 @@ public final class ScannerActivity extends MainActivity implements LifecycleOwne
                         review();
                     }
                 });
+        LinearLayout.LayoutParams primary = new LinearLayout.LayoutParams(-1,-2);
+        primary.setMargins(dp(16),dp(4),dp(16),dp(12));
+        layout.addView(ui.button("Save",true,this::exportOptions),primary);
         refresh();
     }
 

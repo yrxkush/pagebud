@@ -17,10 +17,10 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
-import java.util.HashMap;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -40,7 +40,7 @@ public final class PreviewLoader implements Closeable {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
             new LinkedBlockingQueue<Runnable>());
     private final WeakHashMap<ImageView, Job> bindings = new WeakHashMap<>();
-    private final HashMap<File,String> tokens = new HashMap<>();
+    private final ConcurrentHashMap<File,String> tokens = new ConcurrentHashMap<>();
     private final LruCache<String, Result> cache;
     private boolean bound;
     private volatile boolean closed;
@@ -71,12 +71,28 @@ public final class PreviewLoader implements Closeable {
     }
 
     private Result request(File file, int page, int width) throws Exception {
+        try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            return request(descriptor,token(file),page,width);
+        }
+    }
+
+    void recentThumbnail(android.net.Uri uri,int width,ImageView target) {
+        worker.execute(() -> {
+            try (ParcelFileDescriptor descriptor=context.getContentResolver().openFileDescriptor(uri,"r")) {
+                if (descriptor == null) return;
+                Result page=request(descriptor,UUID.randomUUID().toString(),0,width);
+                ui.post(() -> { if (!closed) target.setImageBitmap(page.bitmap); });
+            } catch (Exception | OutOfMemoryError unavailable) {
+                // Locked, missing and non-seekable documents keep the document icon.
+            }
+        });
+    }
+
+    private Result request(ParcelFileDescriptor descriptor,String token,int page,int width) throws Exception {
         if (!connected.await(8, TimeUnit.SECONDS) || remote == null || closed)
             throw new IOException("The preview service is unavailable. Reopen this document to retry.");
-        String token = tokens.get(file);
-        if (token == null) { token = UUID.randomUUID().toString(); tokens.put(file, token); }
         Parcel request = Parcel.obtain(), reply = Parcel.obtain();
-        try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+        try {
             request.writeInterfaceToken(RenderService.PROTOCOL);
             request.writeString(token);
             request.writeInt(page);
@@ -97,6 +113,63 @@ public final class PreviewLoader implements Closeable {
                 result.bitmap = Bitmap.CREATOR.createFromParcel(reply);
             }
             return result;
+        } finally {
+            reply.recycle();
+            request.recycle();
+        }
+    }
+
+    private String token(File file) {
+        return tokens.computeIfAbsent(file, ignored -> UUID.randomUUID().toString());
+    }
+
+    void renderImage(File source, int page, int width, int height, int quality, boolean png, File out)
+            throws IOException {
+        toolRequest(RenderService.PAGE_IMAGE, source, page, width, height, quality, png, out);
+    }
+
+    PdfToolEngine.Bounds contentBounds(File source, int page, PdfToolEngine.Geometry geometry) throws IOException {
+        float[] bounds = toolRequest(RenderService.CONTENT_BOUNDS, source, page, 0, 0, 0, false, null);
+        float horizontal = 6 / geometry.width(), vertical = 6 / geometry.height();
+        return new PdfToolEngine.Bounds(Math.max(0, bounds[0] - horizontal), Math.max(0, bounds[1] - vertical),
+                Math.min(1, bounds[2] + horizontal), Math.min(1, bounds[3] + vertical));
+    }
+
+    private float[] toolRequest(int code, File file, int page, int width, int height, int quality, boolean png, File out)
+            throws IOException {
+        try {
+            if (!connected.await(8, TimeUnit.SECONDS)) throw new IOException("Renderer unavailable.");
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("Operation cancelled.");
+        }
+        IBinder endpoint = remote;
+        if (closed || endpoint == null) throw new IOException("Renderer unavailable. Reopen this tool to retry.");
+        Parcel request = Parcel.obtain(), reply = Parcel.obtain();
+        try (ParcelFileDescriptor input = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            request.writeInterfaceToken(RenderService.PROTOCOL);
+            request.writeString(token(file));
+            request.writeInt(page);
+            request.writeInt(width);
+            input.writeToParcel(request, 0);
+            if (out != null) {
+                request.writeInt(height);
+                request.writeInt(quality);
+                request.writeInt(png ? 1 : 0);
+                try (ParcelFileDescriptor output = ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_CREATE |
+                        ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_TRUNCATE)) {
+                    output.writeToParcel(request, 0);
+                }
+            }
+            if (!endpoint.transact(code, request, reply, 0)) throw new IOException("The renderer stopped.");
+            int status = reply.readInt();
+            PdfEngine.check(null, 0, 0);
+            if (status != 0)
+                throw new IOException(out == null ? "Could not analyze white margins on page " + (page + 1) + "." :
+                        "Could not render page " + (page + 1) + ". Try a lower DPI or check free storage.");
+            return out == null ? reply.createFloatArray() : null;
+        } catch (android.os.RemoteException stopped) {
+            throw new IOException("The renderer stopped. Reopen this tool to retry.", stopped);
         } finally {
             reply.recycle();
             request.recycle();

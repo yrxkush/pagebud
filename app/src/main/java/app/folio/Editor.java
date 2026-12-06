@@ -44,6 +44,7 @@ final class Editor {
     private final Set<Item> selected = new HashSet<>();
     private final Deque<List<Item>> undos = new ArrayDeque<>(), redos = new ArrayDeque<>();
     private final PreviewLoader previews;
+    private final PdfToolEditor pdfTool;
     private final ThreadPoolExecutor images = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new LinkedBlockingQueue<Runnable>());
     private final LruCache<File, Bitmap> imageCache = new LruCache<File, Bitmap>(4 * 1024 * 1024) {
@@ -63,6 +64,8 @@ final class Editor {
         this.h = h;
         this.mode = mode;
         previews = new PreviewLoader(h);
+        PdfToolEditor.Tool tool = PdfToolEditor.Tool.from(mode);
+        pdfTool = tool == null ? null : new PdfToolEditor(h, tool, previews);
     }
 
     private boolean is(String tool) { return tool.equals(mode); }
@@ -74,6 +77,7 @@ final class Editor {
             case "image": return "Image to PDF";
             case "organize": return "Organize pages";
             case "split": return "Split PDF";
+            case "viewer": return "PDF viewer";
             default: return "Compress PDF";
         }
     }
@@ -111,6 +115,7 @@ final class Editor {
     }
     void show() {
         if (closed) return;
+        if (pdfTool != null) { pdfTool.show(); return; }
         rememberScroll();
         body = h.ui.column(720,false);
         body.setBackgroundColor(h.paper());
@@ -149,12 +154,14 @@ final class Editor {
         else if (is("merge")) message = "Choose the PDFs you want to combine. You can change their order before saving.";
         else if (is("split")) message = "Choose a document to extract a page range or save each page separately.";
         else if (is("organize")) message = "Choose a document to move, rotate, duplicate or extract its pages.";
+        else if (is("viewer")) message = "Choose a PDF to read.";
         else message = "Choose a PDF to compress. Image compression may reduce detail.";
         LinearLayout center = stack(true);
-        center.setGravity(Gravity.CENTER_VERTICAL);
+        center.setGravity(Gravity.CENTER);
         center.setPadding(0,dp(12),0,dp(PageUi.SECTION));
         label(center, is("image") ? "Start with your images" : "Start with a document", 20, h.ink(), true);
         TextView detail = text(message, 16, h.muted(), false);
+        detail.setGravity(Gravity.CENTER);
         detail.setPadding(0, dp(8), 0, 0);
         center.addView(detail);
         FrameLayout tile=new FrameLayout(h);
@@ -166,8 +173,8 @@ final class Editor {
         intro.setFillViewport(true);
         intro.addView(center);
         body.addView(intro, new LinearLayout.LayoutParams(-1, 0, 1));
-        body.addView(button(is("image") ? "Choose images" : (is("merge") ? "Choose PDFs" : "Choose PDF"),
-                true, () -> pick(is("image"))));
+        body.addView(button(is("image") ? "Choose Images" : (is("merge") ? "Choose PDFs" : "Choose PDF"),
+                true, is("viewer") ? h::pickViewer : () -> pick(is("image"))));
     }
     private void addHistory(LinearLayout row) {
         View undo = icon("undo","Undo",() -> restore(undos,redos));
@@ -237,8 +244,8 @@ final class Editor {
             warning.setPadding(0,dp(PageUi.GAP),0,0);
             body.addView(warning);
         }
-        String action = is("merge") ? "Merge documents" : is("image") ? "Create PDF" :
-                is("split") ? "Choose pages" : is("compress") ? "Check compression" : "Save organized PDF";
+        String action = is("merge") ? "Merge PDFs" : is("image") ? "Save PDF" :
+                is("split") ? "Choose pages" : is("compress") ? "Compress PDF" : "Save PDF";
         Button submit = button(action, true, this::submit);
         enabled(submit, !is("merge") || items.size() >= 2);
         LinearLayout.LayoutParams save=new LinearLayout.LayoutParams(-1,-2);
@@ -711,6 +718,7 @@ final class Editor {
         Item source = items.get(0);
         TextView detail = text(groups.size() == 1 ? "1 PDF  ·  Tap to preview" :
                 groups.size() + " PDFs in a ZIP  ·  Tap a range to preview", 14, h.muted(), false);
+        detail.setGravity(Gravity.CENTER);
         detail.setPadding(0, dp(8), 0, dp(12)); body.addView(detail);
         ListView outputs = new ListView(h);
         outputs.setDivider(new ColorDrawable(h.paper()));
@@ -777,10 +785,15 @@ final class Editor {
     }
     private void exit() { if (!back()) h.home(); }
     boolean back() {
+        if (pdfTool != null) return pdfTool.back();
         if (groups != null) { groups = null; show(); return true; }
         if (!dirty) return false;
         new PageSheet(h).title("Leave this edit?").message("Unsaved changes in this session will be discarded.")
                 .negative("Keep editing", null).positive("Leave", (d,w) -> h.home()).show(); return true;
     }
-    void close() { closed = true; images.shutdownNow(); imageRequests.clear(); imageCache.evictAll(); previews.close(); }
+    void close() {
+        closed = true;
+        if (pdfTool != null) pdfTool.close();
+        images.shutdownNow(); imageRequests.clear(); imageCache.evictAll(); previews.close();
+    }
 }

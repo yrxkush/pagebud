@@ -8,7 +8,7 @@
   <a href="https://github.com/yrxkush/pagebud/actions/workflows/debug-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/yrxkush/pagebud/debug-apk.yml?label=debug%20APK" alt="Debug APK build status"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/yrxkush/pagebud/releases/latest/download/Pagebud.apk"><img src="https://img.shields.io/badge/Download%20APK-v1.1.0-2EA043?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download Pagebud v1.1.0 APK"></a>
+  <a href="https://github.com/yrxkush/pagebud/releases/latest/download/Pagebud.apk"><img src="https://img.shields.io/github/v/release/yrxkush/pagebud?label=Download%20APK&amp;color=2EA043&amp;style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download the latest released Pagebud APK"></a>
 </p>
 
 ## Overview
@@ -27,6 +27,10 @@ Processing happens on your device. Only the scanner requests camera access. Gall
 | Organize pages | Reorder, rotate, duplicate, delete or extract pages; insert PDFs or images; undo and redo edits. |
 | Split PDFs | Choose page ranges or individual pages. Save one output as a PDF or multiple outputs together in a ZIP. |
 | Compress PDFs | Check the measured savings from lossless compression before saving. |
+| PDF to Image | Export selected pages as JPEG or PNG, individually or in a ZIP. |
+| Protect and Unlock | Encrypt a copy with a password or save a decrypted copy with the required password. |
+| Page Numbering | Add numbers to selected pages. |
+| Crop PDF | Adjust visible page margins. Cropped content remains in the file and can be recovered. |
 | PDF viewer | Scroll, pinch to zoom, navigate with thumbnails, use full screen and share through Android's Sharesheet. |
 | Appearance | Follow the system theme or select light, dark or AMOLED black. |
 
@@ -35,14 +39,6 @@ Processing happens on your device. Only the scanner requests camera access. Gall
 Open **Scan Document** and frame all four corners. In Auto mode, hold the camera still until capture. **Batch on** keeps the camera open between pages. Move the scanned page out of view before framing the next one, or tap **Capture**. Tap **Pages** to review the batch.
 
 Drag corners in **Crop**, or choose **Full page** to keep the entire image. **Auto** and **Color** retain coloured marks. **Original** keeps the source colours after cropping and rotation. Use **Page options** to move, retake or delete the current page. **Save** offers A4, Letter or original PDF dimensions and three quality levels. JPEG saves the selected page. Scanner exports contain newly rendered pixels and omit input EXIF location data.
-
-## Screenshots
-
-Screenshots have not been added yet. The table below reserves space for future captures in `docs/screenshots/`; it does not reference existing images.
-
-| Home | Page editor | PDF viewer |
-|---|---|---|
-| Placeholder — `docs/screenshots/` | Placeholder — `docs/screenshots/` | Placeholder — `docs/screenshots/` |
 
 ## How it works
 
@@ -63,7 +59,7 @@ Requires **Android 8.0 or later (API 26)**.
 3. Open the APK on your device. If prompted, enable **Install unknown apps** (unknown sources) for the browser or file manager opening it.
 4. Complete installation. You can turn that installation permission off afterward.
 
-The configured app version is **1.1.0**; debug builds add the `-debug` suffix. The download link becomes available when a tagged release publishes its APK.
+The download button follows the latest tagged GitHub Release. Builds from main can include newer features. Find the commit and its downloadable `Pagebud-debug` artifact in [GitHub Actions](https://github.com/yrxkush/pagebud/actions/workflows/debug-apk.yml).
 
 ## Build from source
 
@@ -108,7 +104,7 @@ See [Dependencies](DEPENDENCIES.md) for versions and third-party licenses.
 ## Known issues
 
 - **Compression needs improvement.** Lossless compression may provide little or no reduction for an already optimized PDF.
-- Encrypted PDFs cannot be edited. Structural page operations reject interactive forms, signed documents and layered PDFs. Some annotations, tags and document-level metadata may be lost during page assembly.
+- Use Unlock PDF before editing an encrypted file. Structural page operations reject interactive forms, signed documents and layered PDFs. Some annotations, tags and document-level metadata may be lost during page assembly.
 - Imports are limited to 512 MiB per file. Large images can exceed available memory; HEIC support depends on device codecs.
 - Preserved original JPEG data can include EXIF location metadata.
 - Interrupted sessions lose unsaved work. An interrupted export can leave a partial destination file.

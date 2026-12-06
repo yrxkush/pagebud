@@ -19,7 +19,7 @@ public final class FixtureProvider extends ContentProvider {
     private String name(Uri uri) {
         allowed();
         String name = uri.getLastPathSegment();
-        if (name == null || !name.matches("a\\.pdf|b\\.pdf|first\\.png|second\\.jpg|output[0-9]{1,16}\\.(pdf|zip|jpg)"))
+        if (name == null || !name.matches("a\\.pdf|b\\.pdf|first\\.png|second\\.jpg|output[0-9]{1,16}\\.(pdf|zip|jpg|png)"))
             throw new IllegalArgumentException("Unknown test URI");
         return name;
     }

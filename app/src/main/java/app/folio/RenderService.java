@@ -5,6 +5,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.pdf.PdfRenderer;
 import android.os.Binder;
 import android.os.IBinder;
@@ -26,6 +27,7 @@ public final class RenderService extends Service {
     static final String PROTOCOL = "app.folio.preview.v1";
     static final int REQUEST = IBinder.FIRST_CALL_TRANSACTION;
     static final int PAGE_JPEG = REQUEST + 1;
+    static final int PAGE_IMAGE = REQUEST + 2, CONTENT_BOUNDS = REQUEST + 3;
     static final int MAX_WIDTH = 2304;
     private final ExecutorService encoder = Executors.newSingleThreadExecutor();
     private PdfRenderer document;
@@ -39,7 +41,8 @@ public final class RenderService extends Service {
     private final Binder endpoint = new Binder() {
         @Override protected boolean onTransact(int code, Parcel request, Parcel reply, int flags)
                 throws android.os.RemoteException {
-            if (code != REQUEST && code != PAGE_JPEG) return super.onTransact(code, request, reply, flags);
+            if (code != REQUEST && code != PAGE_JPEG && code != PAGE_IMAGE && code != CONTENT_BOUNDS)
+                return super.onTransact(code, request, reply, flags);
             request.enforceInterface(PROTOCOL);
             synchronized (RenderService.this) {
                 // An unresponsive native parser cannot be interrupted safely in place.
@@ -60,6 +63,13 @@ public final class RenderService extends Service {
                             renderJpegs(index, quality, first, second);
                         }
                         reply.writeInt(0);
+                    } else if (code == PAGE_IMAGE) {
+                        exportImage(index, widthOrCount, request);
+                        reply.writeInt(0);
+                    } else if (code == CONTENT_BOUNDS) {
+                        float[] bounds = contentBounds(index);
+                        reply.writeInt(0);
+                        reply.writeFloatArray(bounds);
                     } else if (index == -1) {
                         reply.writeInt(0);
                         reply.writeInt(document.getPageCount());
@@ -77,6 +87,75 @@ public final class RenderService extends Service {
             return true;
         }
     };
+
+    private void exportImage(int index, int width, Parcel request) throws IOException {
+        int height = request.readInt();
+        int quality = request.readInt();
+        boolean png = request.readInt() != 0;
+        try (BufferedOutputStream out = new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(
+                ParcelFileDescriptor.CREATOR.createFromParcel(request)), 65536)) {
+            // A 300-DPI Letter page needs 32.1 MiB, including on 48 MiB API 26 devices.
+            // Keep headroom for the renderer and encoder. This process holds one export bitmap.
+            long limit = Math.min(32_000_000L, Runtime.getRuntime().maxMemory() / 5);
+            if (width < 1 || height < 1 || (long) width * height > limit)
+                throw new IOException("Page exceeds the render memory budget.");
+            try (PdfRenderer.Page page = document.openPage(index)) {
+                Bitmap bitmap = raster(page, width, height);
+                try {
+                    if (!bitmap.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, quality, out))
+                        throw new IOException("Could not encode page.");
+                } finally {
+                    bitmap.recycle();
+                }
+            }
+        }
+    }
+
+    private float[] contentBounds(int index) throws IOException {
+        try (PdfRenderer.Page page = document.openPage(index)) {
+            int w = page.getWidth(), h = page.getHeight();
+            double scale = 1200d / Math.max(w, h);
+            Bitmap bitmap = raster(page, Math.max(1, (int) Math.round(w * scale)),
+                    Math.max(1, (int) Math.round(h * scale)));
+            try {
+                int width = bitmap.getWidth(), height = bitmap.getHeight();
+                int left = width, top = height, right = 0, bottom = 0;
+                int[] row = new int[width];
+                for (int y = 0; y < height; y++) {
+                    bitmap.getPixels(row, 0, width, 0, y, width, 1);
+                    for (int x = 0; x < width; x++) {
+                        int color = row[x];
+                        if (Color.red(color) >= 250 && Color.green(color) >= 250 && Color.blue(color) >= 250)
+                            continue;
+                        left = Math.min(left, x);
+                        right = Math.max(right, x + 1);
+                        top = Math.min(top, y);
+                        bottom = y + 1;
+                    }
+                }
+                if (left >= right || top >= bottom) return new float[]{0, 0, 1, 1};
+                return new float[]{left / (float) width, top / (float) height,
+                        right / (float) width, bottom / (float) height};
+            } finally {
+                bitmap.recycle();
+            }
+        }
+    }
+
+    private static Bitmap raster(PdfRenderer.Page page, int width, int height) throws IOException {
+        if (page.getWidth() < 1 || page.getHeight() < 1) throw new IOException("Invalid page size.");
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            bitmap.eraseColor(Color.WHITE);
+            Matrix scale = new Matrix();
+            scale.setScale(width / (float) page.getWidth(), height / (float) page.getHeight());
+            page.render(bitmap, null, scale, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            return bitmap;
+        } catch (RuntimeException | Error failure) {
+            bitmap.recycle();
+            throw failure;
+        }
+    }
 
     private void load(String token, ParcelFileDescriptor input) throws IOException {
         try {

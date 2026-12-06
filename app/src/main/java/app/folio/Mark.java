@@ -48,12 +48,12 @@ final class Mark extends View {
                 break;
             case "previous": line(c,14,6,8,12,14,18); break;
             case "next": line(c,10,6,16,12,10,18); break;
-            case "overview":
+            case "menu":
                 for (int y=6;y<=18;y+=6) line(c,4,y,20,y);
                 break;
             case "grip":
                 line(c,9,7,12,4,15,7); line(c,9,17,12,20,15,17);
-                line(c,8,12,16,12); break;
+                break;
             case "zoom": c.drawCircle(10,10,6,pen); line(c,15,15,20,20); line(c,7.5f,10,12.5f,10);
                 line(c,10,7.5f,10,12.5f); break;
             case "shutter":
@@ -65,7 +65,7 @@ final class Mark extends View {
             case "scan":
                 line(c,4,8,4,4,8,4); line(c,16,4,20,4,20,8);
                 line(c,20,16,20,20,16,20); line(c,8,20,4,20,4,16);
-                line(c,8,12,16,12); break;
+                break;
             case "expand": line(c,4,9,4,4,9,4); line(c,15,4,20,4,20,9);
                 line(c,20,15,20,20,15,20); line(c,9,20,4,20,4,15); break;
             case "collapse": line(c,4,9,9,9,9,4); line(c,15,4,15,9,20,9);
@@ -76,6 +76,20 @@ final class Mark extends View {
             case "image":
                 c.drawRoundRect(3,4,21,20,2,2,pen); c.drawCircle(8,9,1.4f,pen);
                 line(c,4,17,9,13,12,15,16,10,21,15); break;
+            case "pdf-image":
+                c.drawRoundRect(3,5,21,20,2,2,pen);
+                c.drawCircle(8,10,1.3f,pen); line(c,4,18,10,13,13,16,17,11,20,14); break;
+            case "protect":
+            case "unlock":
+                c.drawRoundRect(5,10,19,21,2,2,pen);
+                if ("protect".equals(glyph)) c.drawArc(8,3,16,11,180,180,false,pen);
+                else c.drawArc(8,3,16,11,175,145,false,pen);
+                line(c,8,7,8,10); line(c,12,14,12,17); break;
+            case "number":
+                line(c,10,4,6,20); line(c,18,4,14,20);
+                line(c,5,9,20,9); line(c,4,15,19,15); break;
+            case "crop":
+                line(c,7,3,7,17,21,17); line(c,3,7,17,7,17,21); break;
             case "organize":
                 c.drawRoundRect(3,3,11,12,1.2f,1.2f,pen); c.drawRoundRect(14,3,21,9,1.2f,1.2f,pen);
                 c.drawRoundRect(3,15,11,21,1.2f,1.2f,pen); c.drawRoundRect(14,12,21,21,1.2f,1.2f,pen); break;

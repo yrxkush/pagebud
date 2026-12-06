@@ -55,7 +55,7 @@ public final class PdfEngine {
 
     public interface Progress { void update(int done, int total) throws IOException; }
 
-    private static void check(Progress progress, int done, int total) throws IOException {
+    static void check(Progress progress, int done, int total) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Cancelled");
         if (progress != null) progress.update(done, total);
     }
@@ -73,20 +73,39 @@ public final class PdfEngine {
     }
 
     private static PDDocument open(File source, String mergeName) throws IOException {
+        PDDocument doc;
         try {
-            return parse(source, false);
-        } catch (ParseFailure strict) {
-            if (mergeName == null) throw strict;
             try {
-                return parse(source, true);
-            } catch (ParseFailure damaged) {
-                throw new IOException("This file looks damaged or incomplete — " + mergeName, damaged);
+                doc = parse(source, "", false);
+            } catch (ParseFailure strict) {
+                if (mergeName == null) throw strict;
+                try {
+                    doc = parse(source, "", true);
+                } catch (ParseFailure damaged) {
+                    throw new IOException("This file looks damaged or incomplete — " + mergeName, damaged);
+                }
             }
+        } catch (InvalidPasswordException e) {
+            throw new IOException("Password-protected PDFs cannot be opened.", e);
         }
+        if (doc.isEncrypted()) {
+            doc.close();
+            throw new IOException("Encrypted PDFs cannot be edited.");
+        }
+        return doc;
     }
 
-    private static PDDocument parse(File source, boolean lenient) throws IOException {
-        if (!source.isFile() || source.length() == 0 || source.length() > 512 * MIB)
+    static PDDocument openToolDocument(File source, String password, boolean output) throws IOException {
+        check(null, 0, 0);
+        return parse(source, password, false, output ? Long.MAX_VALUE : 512 * MIB);
+    }
+
+    private static PDDocument parse(File source, String password, boolean lenient) throws IOException {
+        return parse(source, password, lenient, 512 * MIB);
+    }
+
+    private static PDDocument parse(File source, String password, boolean lenient, long maxBytes) throws IOException {
+        if (!source.isFile() || source.length() == 0 || source.length() > maxBytes)
             throw new IOException("Choose a nonempty PDF smaller than 512 MiB.");
         RandomAccessBufferedFileInputStream data = new RandomAccessBufferedFileInputStream(source);
         ScratchFile work = null;
@@ -94,7 +113,7 @@ public final class PdfEngine {
         boolean accepted = false;
         try {
             work = new ScratchFile(scratch(source));
-            PDFParser parser = new PDFParser(data, "", work);
+            PDFParser parser = new PDFParser(data, password, work);
             parser.setLenient(lenient);
             try {
                 parser.parse();
@@ -104,13 +123,10 @@ public final class PdfEngine {
                 throw new ParseFailure(damaged);
             }
             doc = parser.getPDDocument();
-            if (doc.isEncrypted()) throw new IOException("Encrypted PDFs cannot be edited.");
             if (doc.getNumberOfPages() < 1 || doc.getNumberOfPages() > MAX_PAGES)
                 throw new IOException("Choose a PDF with 1 to 10,000 pages.");
             accepted = true;
             return doc;
-        } catch (InvalidPasswordException e) {
-            throw new IOException("Password-protected PDFs cannot be opened.", e);
         } finally {
             if (!accepted) {
                 try {
@@ -133,7 +149,7 @@ public final class PdfEngine {
         }
     }
 
-    private static void checkEditable(PDDocument doc, boolean pages) throws IOException {
+    static void checkEditable(PDDocument doc, boolean pages) throws IOException {
         COSDictionary catalog = doc.getDocumentCatalog().getCOSObject();
         if (catalog.containsKey("Perms") || !doc.getSignatureDictionaries().isEmpty())
             throw new IOException("Editing this signed PDF would invalidate its signature.");
@@ -143,7 +159,7 @@ public final class PdfEngine {
             throw new IOException("Export a flattened copy of this layered PDF before editing its pages.");
     }
 
-    private static void destination(File out, File source) throws IOException {
+    static void destination(File out, File source) throws IOException {
         if (source.getCanonicalFile().equals(out.getCanonicalFile()) || (out.exists() && out.length() != 0))
             throw new IOException("Choose a new output file.");
     }

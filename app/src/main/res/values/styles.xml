@@ -4,6 +4,7 @@
         <item name="android:colorControlHighlight">#24285E48</item>
         <item name="android:colorAccent">#28644F</item>
         <item name="android:windowBackground">#F8F8F3</item>
+        <item name="android:colorBackgroundFloating">#EEF1E9</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
     <style name="FolioDark" parent="@android:style/Theme.Material.NoActionBar">
@@ -11,10 +12,12 @@
         <item name="android:colorControlHighlight">#30A5D9B9</item>
         <item name="android:colorAccent">#A4D7B9</item>
         <item name="android:windowBackground">#171B19</item>
+        <item name="android:colorBackgroundFloating">#222A25</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
     <style name="FolioAmoled" parent="FolioDark">
         <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackgroundFloating">#101410</item>
     </style>
     <!-- Applied over the activity theme so forced Light/Dark and AMOLED inputs
          keep their foreground colors regardless of the system night setting. -->
